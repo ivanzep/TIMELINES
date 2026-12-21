@@ -5,6 +5,19 @@
 
   VERSION HISTORY
   ───────────────
+  V2.0  2026-12-21
+    • Task Properties and the Gantt now share one multi-selection: checking
+      rows highlights their bars/milestones/flags (and lets them be dragged
+      together), and Shift+clicking bars checks their rows. Clicking an
+      unselected bar, the chart background, or Esc clears both.
+    • New SHIFT controls in the selection bar: move the selected tasks
+      earlier/later by days, weeks, months or years, or "To date" (earliest
+      selected task starts on that date, others keep their spacing).
+      Durations are preserved; month/year shifts clamp to month end. The
+      chart's Start/End range widens when a shift would leave it.
+    • Selection is now cleared on Load/version switch — row ids are
+      reassigned there, so it could previously point at different tasks.
+
   V2.0  2026-09-04
     • Fixed bar-edge drag/resize snapping to arbitrary-looking ~3-4 day
       jumps when Scale was set to Day. Root cause: "Snap" (drag-resize
@@ -885,7 +898,8 @@
     .task-search-row { display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap; }
     .task-search-row input[type="text"] { flex:1; max-width:300px; border-radius:999px; font-size:0.8rem; }
     .batch-bar { display:none; align-items:center; gap:6px; padding:4px 10px; background:var(--panel-soft); border-radius:4px; border:1px solid var(--border-strong); font-size:0.76rem; color:var(--text-muted); }
-    .batch-bar.visible { display:flex; }
+    .batch-bar.visible { display:flex; flex-wrap:wrap; }
+    .batch-bar button, #batch-count { white-space:nowrap; }
     /* ---- Gantt group-header label style ---- */
     .gantt-gh-label { font-size:10px; font-weight:800; fill:#0369a1; letter-spacing:0.07em; text-transform:uppercase; }
     * { box-sizing: border-box; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
@@ -2154,6 +2168,22 @@
             Notes <input type="text" id="batch-notes-inp" placeholder="notes…" style="width:110px;padding:2px 5px;font-size:0.74rem;border-radius:5px;border:1px solid var(--border-strong);background:var(--bg-alt);color:var(--text);" title="Set notes for selected tasks" />
           </label>
           <button id="batch-apply-btn"  class="primary"    style="font-size:0.74rem;padding:3px 10px;">Apply</button>
+          <span style="color:var(--border-strong);margin:0 2px;">|</span>
+          <span style="display:flex;align-items:center;gap:4px;font-size:0.74rem;color:var(--text-muted);" title="Move the selected tasks in time, keeping each task's duration">
+            <b>SHIFT</b>
+            <input type="number" id="batch-shift-amt" value="1" min="1" step="1" style="width:54px;padding:2px 5px;font-size:0.74rem;border-radius:5px;border:1px solid var(--border-strong);background:var(--bg-alt);color:var(--text);" />
+            <input type="date" id="batch-shift-date" hidden style="padding:2px 4px;font-size:0.73rem;border-radius:5px;border:1px solid var(--border-strong);background:var(--bg-alt);color:var(--text);" title="The earliest selected task will start on this date; the others keep their spacing" />
+            <select id="batch-shift-unit" style="width:92px;padding:3px 6px;font-size:0.74rem;border-radius:6px;border:1px solid var(--border-strong);background:var(--bg-alt);color:var(--text);">
+              <option value="days">Days</option>
+              <option value="weeks" selected>Weeks</option>
+              <option value="months">Months</option>
+              <option value="years">Years</option>
+              <option value="date">To date</option>
+            </select>
+            <button id="batch-shift-back-btn" class="secondary" style="font-size:0.74rem;padding:3px 9px;">◀ Earlier</button>
+            <button id="batch-shift-fwd-btn" class="secondary" style="font-size:0.74rem;padding:3px 9px;">Later ▶</button>
+          </span>
+          <span style="color:var(--border-strong);margin:0 2px;">|</span>
           <button id="batch-copy-version-btn" class="secondary" style="font-size:0.74rem;padding:3px 9px;">Copy to Version…</button>
           <button id="batch-delete-btn" class="danger"     style="font-size:0.74rem;padding:3px 9px;">Delete</button>
           <button id="batch-clear-sel-btn" class="secondary" style="font-size:0.74rem;padding:3px 9px;">Clear</button>
@@ -2596,7 +2626,7 @@
     var taskListGroupTextColor     = '#1e293b'; // text color for group header row labels
 
     var searchFilter    = '';
-    var selectedTaskIds = {};
+    var selectedTaskIds = {}; // taskId → true — the one multi-selection, shared by the Task Properties checkboxes and the Gantt bars
     var _lastCheckedTaskId = null; // anchor for shift+click range-select in task list
     var _isDirty = false; // true when there are unsaved changes
     var _saveInFlight = false; // true from the moment saveToSheets() starts its network request until it settles
@@ -2877,7 +2907,6 @@
       var mSave = document.getElementById('menu-sheets-save-btn');
       if (mSave) mSave.classList.remove('save-dirty');
     }
-    var ganttMultiSelected = {}; // taskId → true — set of Gantt bars in multi-selection (shift+click)
     var emptyGroups   = []; // group names created via Add Group that have no tasks yet
     var deletedGroups = []; // group names removed since last Save — sent to backend for separator cleanup
 
@@ -4206,7 +4235,7 @@
       };
       syncMetaInputs();
       selectedTaskId = null;
-      ganttMultiSelected = {};
+      selectedTaskIds = {};
       sortState = { column: null, direction: 1 };
       refreshTaskTable();
       updateStatusText();
@@ -4339,7 +4368,7 @@
       if (!confirm('Clear all tasks?')) return;
       tasks = [];
       selectedTaskId = null;
-      ganttMultiSelected = {};
+      selectedTaskIds = {};
       refreshTaskTable();
       updateStatusText();
       renderGantt();
@@ -4348,7 +4377,7 @@
     function deleteTask(id) {
       tasks = tasks.filter(function(t) { return t.id !== id; });
       if (selectedTaskId === id) selectedTaskId = null;
-      delete ganttMultiSelected[id];
+      delete selectedTaskIds[id];
       markDirty();
       refreshTaskTable();
       updateStatusText();
@@ -4487,6 +4516,76 @@
       if (!bar) return;
       if (ids.length > 0) { bar.classList.add('visible'); if (cnt) cnt.textContent = ids.length + ' selected'; }
       else { bar.classList.remove('visible'); }
+      var selAll = document.getElementById('select-all-cb');
+      if (selAll) selAll.checked = tasks.length > 0 && ids.length === tasks.length;
+    }
+
+    function _onTableSelectionChanged() {
+      updateBatchBar();
+      renderGantt();
+      updateStatusText();
+    }
+
+    // Mirror a selection made on the Gantt into the table in place — a full
+    // refreshTaskTable() is too heavy at the start of a drag.
+    function _syncTableRowsToSelection() {
+      var rows = taskTableBody.querySelectorAll('tr[data-task-id]');
+      for (var i = 0; i < rows.length; i++) {
+        var id = rows[i].dataset.taskId;
+        rows[i].classList.toggle('selected-row', parseInt(id, 10) === selectedTaskId);
+        var cb = rows[i].querySelector('input[type="checkbox"]');
+        if (cb) cb.checked = !!selectedTaskIds[id];
+      }
+      updateBatchBar();
+    }
+
+    // Calendar-month shift; clamps to the target month's last day (Jan 31 + 1 month = Feb 28/29).
+    function _addMonths(d, n) {
+      var first = new Date(d.getFullYear(), d.getMonth() + n, 1);
+      var last = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+      first.setDate(Math.min(d.getDate(), last));
+      return first;
+    }
+
+    // Move every selected task by an amount (direction -1 earlier / +1 later), or,
+    // for unit 'date', so the earliest selected start lands on the chosen date.
+    // Durations are always preserved.
+    function shiftSelectedTasks(direction) {
+      var sel = tasks.filter(function(t) { return selectedTaskIds[t.id]; });
+      if (!sel.length) return;
+      var unit = document.getElementById('batch-shift-unit').value;
+      var n, desc;
+      if (unit === 'date') {
+        var target = parseDate(document.getElementById('batch-shift-date').value);
+        if (!target) { alert('Pick a date to move the selection to.'); return; }
+        var earliest = sel.reduce(function(m, t) { return t.start < m ? t.start : m; }, sel[0].start);
+        n = daysBetween(earliest, target);
+        desc = 'to start ' + formatDate(target);
+      } else {
+        var amt = Number(document.getElementById('batch-shift-amt').value);
+        if (!Number.isInteger(amt) || amt < 1) { alert('Enter a whole number of 1 or more.'); return; }
+        n = amt * direction;
+        desc = amt + ' ' + (amt === 1 ? unit.slice(0, -1) : unit) + (direction < 0 ? ' earlier' : ' later');
+      }
+      if (!n) return;
+      sel.forEach(function(t) {
+        var dur = daysBetween(t.start, t.end);
+        t.start = unit === 'months' ? _addMonths(t.start, n)
+                : unit === 'years'  ? _addMonths(t.start, n * 12)
+                : addDays(t.start, unit === 'weeks' ? n * 7 : n);
+        t.end = addDays(t.start, dur);
+      });
+      // Widen the visible range if needed so shifted tasks don't leave the chart.
+      var from = parseDate(chartStartInput.value), to = parseDate(chartEndInput.value);
+      sel.forEach(function(t) {
+        if (from && t.start < from) { from = t.start; chartStartInput.value = formatDate(from); }
+        if (to && t.end > to)       { to = t.end;     chartEndInput.value   = formatDate(to); }
+      });
+      markDirty();
+      refreshTaskTable();
+      updateStatusText();
+      renderGantt();
+      if (statusText) statusText.textContent = 'Moved ' + sel.length + ' task' + (sel.length === 1 ? ' ' : 's ') + desc + '.';
     }
 
     function setupRowDragDrop(tr, grip, task) {
@@ -4709,6 +4808,7 @@
     // Task table - render
     // -----------------------------
     function refreshTaskTable() {
+      updateBatchBar();
       taskTableBody.innerHTML = '';
 
       // Build ordered list of discipline groups + tasks within each
@@ -4931,7 +5031,7 @@
               if (selectedTaskIds[_tid]) { delete selectedTaskIds[_tid]; if (cb) cb.checked = false; }
               else { selectedTaskIds[_tid] = true; if (cb) cb.checked = true; }
               _lastCheckedTaskId = _tid;
-              updateBatchBar();
+              _onTableSelectionChanged();
               return;
             }
             if (e.target.tagName === 'INPUT') return; // let checkbox handle itself
@@ -4984,7 +5084,7 @@
             if (cb.checked) selectedTaskIds[tid] = true; else delete selectedTaskIds[tid];
             _lastCheckedTaskId = tid;
           }
-          updateBatchBar();
+          _onTableSelectionChanged();
         });
       })(task, rowCb);
       tdCb.appendChild(rowCb);
@@ -5352,7 +5452,7 @@
         if (tasks[i].end > endMax) endMax = tasks[i].end;
       }
       var days = daysBetween(startMin, endMax) + 1;
-      var multiCount = Object.keys(ganttMultiSelected).length;
+      var multiCount = Object.keys(selectedTaskIds).length;
       var multiNote = multiCount > 1 ? '  ·  ⬡ ' + multiCount + ' selected — drag any to move all  ·  ESC to clear' : '';
       statusText.textContent = tasks.length + ' tasks (' + ms + ' milestones, ' + fl + ' flags) - Range: ' + formatDate(startMin) + ' to ' + formatDate(endMax) + ' (' + days + ' days)' + multiNote;
       summaryPill.textContent = tasks.length + ' tasks - ' + ms + ' milestones - ' + fl + ' flags';
@@ -6333,7 +6433,7 @@
       bg.setAttribute('x', 0); bg.setAttribute('y', 0);
       bg.setAttribute('width', w); bg.setAttribute('height', h);
       bg.setAttribute('fill', darkMode ? '#0f172a' : '#ffffff');
-      bg.addEventListener('mousedown', function() { selectedTaskId = null; ganttMultiSelected = {}; refreshTaskTable(); renderGantt(); });
+      bg.addEventListener('mousedown', function() { selectedTaskId = null; selectedTaskIds = {}; refreshTaskTable(); renderGantt(); });
       svg.appendChild(bg);
 
       for (var r = 0; r < geom.displayedRows.length; r++) {
@@ -6742,7 +6842,7 @@
       rect.setAttribute('height', barH);
       rect.setAttribute('rx', 3);
       var barColor = _effectiveBarColor(task);
-      var _barSelClass = task.id === selectedTaskId ? ' selected' : (ganttMultiSelected[task.id] ? ' multi-selected' : '');
+      var _barSelClass = task.id === selectedTaskId ? ' selected' : (selectedTaskIds[task.id] ? ' multi-selected' : '');
       if (task.dashed) {
         // Dashed outline uses the task's own assigned/status color (via barColor,
         // already computed from _effectiveBarColor) instead of a fixed color, so it
@@ -7486,9 +7586,9 @@
         x + ',' + (yMid + s) + ' ' +
         (x - s) + ',' + yMid
       );
-      var _mSelClass = task.id === selectedTaskId ? ' selected' : (ganttMultiSelected[task.id] ? ' multi-selected' : '');
-      var _mStroke = task.id === selectedTaskId ? '#0284c7' : (ganttMultiSelected[task.id] ? '#f59e0b' : 'rgba(15,23,42,0.4)');
-      var _mStrokeW = (task.id === selectedTaskId || ganttMultiSelected[task.id]) ? 2.5 : 1;
+      var _mSelClass = task.id === selectedTaskId ? ' selected' : (selectedTaskIds[task.id] ? ' multi-selected' : '');
+      var _mStroke = task.id === selectedTaskId ? '#0284c7' : (selectedTaskIds[task.id] ? '#f59e0b' : 'rgba(15,23,42,0.4)');
+      var _mStrokeW = (task.id === selectedTaskId || selectedTaskIds[task.id]) ? 2.5 : 1;
       var _mColor = _effectiveBarColor(task);
       poly.setAttribute('fill', _mColor);
       poly.setAttribute('class', 'task-bar' + _mSelClass);
@@ -7585,10 +7685,10 @@
       g.dataset.taskId = task.id;
       if (searchFilter.trim() && !taskMatchesFilter(task)) { g.setAttribute('opacity', '0.15'); }
 
-      var _fSelClass = task.id === selectedTaskId ? ' selected' : (ganttMultiSelected[task.id] ? ' multi-selected' : '');
-      var _fStroke = task.id === selectedTaskId ? '#0284c7' : (ganttMultiSelected[task.id] ? '#f59e0b' : 'rgba(15,23,42,0.4)');
-      var _fStrokeW = (task.id === selectedTaskId || ganttMultiSelected[task.id]) ? 2 : 0.8;
-      var _fPoleW = (task.id === selectedTaskId || ganttMultiSelected[task.id]) ? 2 : 1.5;
+      var _fSelClass = task.id === selectedTaskId ? ' selected' : (selectedTaskIds[task.id] ? ' multi-selected' : '');
+      var _fStroke = task.id === selectedTaskId ? '#0284c7' : (selectedTaskIds[task.id] ? '#f59e0b' : 'rgba(15,23,42,0.4)');
+      var _fStrokeW = (task.id === selectedTaskId || selectedTaskIds[task.id]) ? 2 : 0.8;
+      var _fPoleW = (task.id === selectedTaskId || selectedTaskIds[task.id]) ? 2 : 1.5;
 
       // Pole
       var pole = document.createElementNS(svgNS, 'line');
@@ -7695,9 +7795,9 @@
         (x + s) + ',' + yMid + ' ' +
         x + ',' + (yMid + s) + ' ' +
         (x - s) + ',' + yMid);
-      var _cmSelClass = task.id === selectedTaskId ? ' selected' : (ganttMultiSelected[task.id] ? ' multi-selected' : '');
-      var _cmStroke = task.id === selectedTaskId ? '#0284c7' : (ganttMultiSelected[task.id] ? '#f59e0b' : 'rgba(15,23,42,0.5)');
-      var _cmStrokeW = (task.id === selectedTaskId || ganttMultiSelected[task.id]) ? 2 : 1;
+      var _cmSelClass = task.id === selectedTaskId ? ' selected' : (selectedTaskIds[task.id] ? ' multi-selected' : '');
+      var _cmStroke = task.id === selectedTaskId ? '#0284c7' : (selectedTaskIds[task.id] ? '#f59e0b' : 'rgba(15,23,42,0.5)');
+      var _cmStrokeW = (task.id === selectedTaskId || selectedTaskIds[task.id]) ? 2 : 1;
       var _cmColor = _effectiveBarColor(task);
       poly.setAttribute('fill', _cmColor);
       poly.setAttribute('stroke', _cmStroke);
@@ -7740,10 +7840,10 @@
       var g = document.createElementNS(svgNS, 'g');
       g.dataset.taskId = task.id;
 
-      var _cfSelClass = task.id === selectedTaskId ? ' selected' : (ganttMultiSelected[task.id] ? ' multi-selected' : '');
-      var _cfStroke = task.id === selectedTaskId ? '#0284c7' : (ganttMultiSelected[task.id] ? '#f59e0b' : 'rgba(15,23,42,0.4)');
-      var _cfStrokeW = (task.id === selectedTaskId || ganttMultiSelected[task.id]) ? 2 : 0.8;
-      var _cfPoleW = (task.id === selectedTaskId || ganttMultiSelected[task.id]) ? 2 : 1.5;
+      var _cfSelClass = task.id === selectedTaskId ? ' selected' : (selectedTaskIds[task.id] ? ' multi-selected' : '');
+      var _cfStroke = task.id === selectedTaskId ? '#0284c7' : (selectedTaskIds[task.id] ? '#f59e0b' : 'rgba(15,23,42,0.4)');
+      var _cfStrokeW = (task.id === selectedTaskId || selectedTaskIds[task.id]) ? 2 : 0.8;
+      var _cfPoleW = (task.id === selectedTaskId || selectedTaskIds[task.id]) ? 2 : 1.5;
 
       var pole = document.createElementNS(svgNS, 'line');
       pole.setAttribute('x1', x); pole.setAttribute('y1', topY);
@@ -7814,13 +7914,13 @@
 
       if (e.shiftKey) {
         // Shift+click: toggle task in multi-selection
-        if (ganttMultiSelected[taskId]) {
-          delete ganttMultiSelected[taskId];
+        if (selectedTaskIds[taskId]) {
+          delete selectedTaskIds[taskId];
         } else {
-          ganttMultiSelected[taskId] = true;
+          selectedTaskIds[taskId] = true;
         }
         // Build multi-drag setup in case user drags after selecting
-        var multiKeys = Object.keys(ganttMultiSelected);
+        var multiKeys = Object.keys(selectedTaskIds);
         drag = {
           taskId: taskId,
           role: 'body',
@@ -7831,7 +7931,7 @@
           multiOriginals: {}
         };
         for (var mi = 0; mi < tasks.length; mi++) {
-          if (ganttMultiSelected[tasks[mi].id]) {
+          if (selectedTaskIds[tasks[mi].id]) {
             drag.multiOriginals[tasks[mi].id] = {
               start: new Date(tasks[mi].start.getTime()),
               end:   new Date(tasks[mi].end.getTime())
@@ -7841,12 +7941,8 @@
         document.body.style.cursor = 'grabbing';
         renderGantt();
         updateStatusText();
-        // Update task-table highlight for primary selected task
-        var rows = taskTableBody.querySelectorAll('tr');
-        for (var r = 0; r < rows.length; r++) {
-          rows[r].classList.toggle('selected-row', parseInt(rows[r].dataset.taskId, 10) === selectedTaskId);
-        }
-      } else if (ganttMultiSelected[taskId] && Object.keys(ganttMultiSelected).length > 1) {
+        _syncTableRowsToSelection();
+      } else if (selectedTaskIds[taskId] && Object.keys(selectedTaskIds).length > 1) {
         // Plain click on a multi-selected item — start multi-drag, keep selection
         drag = {
           taskId: taskId,
@@ -7858,7 +7954,7 @@
           multiOriginals: {}
         };
         for (var mi2 = 0; mi2 < tasks.length; mi2++) {
-          if (ganttMultiSelected[tasks[mi2].id]) {
+          if (selectedTaskIds[tasks[mi2].id]) {
             drag.multiOriginals[tasks[mi2].id] = {
               start: new Date(tasks[mi2].start.getTime()),
               end:   new Date(tasks[mi2].end.getTime())
@@ -7867,13 +7963,10 @@
         }
         document.body.style.cursor = 'grabbing';
         renderGantt();
-        var rows2 = taskTableBody.querySelectorAll('tr');
-        for (var r2 = 0; r2 < rows2.length; r2++) {
-          rows2[r2].classList.toggle('selected-row', parseInt(rows2[r2].dataset.taskId, 10) === selectedTaskId);
-        }
+        _syncTableRowsToSelection();
       } else {
-        // Plain click on non-multi-selected item — clear multi-selection, single drag
-        ganttMultiSelected = {};
+        // Plain click — single drag; clears the selection unless this is its only member
+        if (!selectedTaskIds[taskId]) selectedTaskIds = {};
         drag = {
           taskId: taskId,
           role: role,
@@ -7885,10 +7978,7 @@
         };
         document.body.style.cursor = role === 'body' ? 'grabbing' : 'ew-resize';
         renderGantt();
-        var rows3 = taskTableBody.querySelectorAll('tr');
-        for (var r3 = 0; r3 < rows3.length; r3++) {
-          rows3[r3].classList.toggle('selected-row', parseInt(rows3[r3].dataset.taskId, 10) === selectedTaskId);
-        }
+        _syncTableRowsToSelection();
       }
     }
 
@@ -8207,7 +8297,7 @@
           taskIdCounter = tasks.length + 1;
           for (var i = 0; i < tasks.length; i++) tasks[i].id = i + 1;
           selectedTaskId = null;
-          ganttMultiSelected = {};
+          selectedTaskIds = {};
           sortState = { column: null, direction: 1 };
           refreshTaskTable();
           updateStatusText();
@@ -8986,7 +9076,7 @@
           _lastCheckedTaskId = null;
           if (selAllCb.checked) tasks.forEach(function(t) { selectedTaskIds[t.id] = true; });
           refreshTaskTable();
-          updateBatchBar();
+          _onTableSelectionChanged();
         });
       }
 
@@ -9046,9 +9136,21 @@
       if (batchClear) {
         batchClear.addEventListener('click', function() {
           selectedTaskIds = {}; _lastCheckedTaskId = null;
-          refreshTaskTable(); updateBatchBar();
+          refreshTaskTable(); _onTableSelectionChanged();
         });
       }
+      var shiftUnit = document.getElementById('batch-shift-unit');
+      var shiftBack = document.getElementById('batch-shift-back-btn');
+      var shiftFwd  = document.getElementById('batch-shift-fwd-btn');
+      shiftUnit.addEventListener('change', function() {
+        var toDate = shiftUnit.value === 'date';
+        document.getElementById('batch-shift-amt').hidden = toDate;
+        document.getElementById('batch-shift-date').hidden = !toDate;
+        shiftBack.style.display = toDate ? 'none' : '';
+        shiftFwd.textContent = toDate ? 'Move' : 'Later ▶';
+      });
+      shiftBack.addEventListener('click', function() { shiftSelectedTasks(-1); });
+      shiftFwd.addEventListener('click',  function() { shiftSelectedTasks(1); });
       var batchCopyVersionBtn = document.getElementById('batch-copy-version-btn');
       if (batchCopyVersionBtn) batchCopyVersionBtn.addEventListener('click', openCopyTasksModal);
       var copyTasksCancelBtn = document.getElementById('copy-tasks-cancel-btn');
@@ -9076,9 +9178,9 @@
       // Keyboard
       document.addEventListener('keydown', function(e) {
         var inField = (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT');
-        if (e.key === 'Escape' && !inField && Object.keys(ganttMultiSelected).length > 0) {
+        if (e.key === 'Escape' && (!inField || e.target.type === 'checkbox') && Object.keys(selectedTaskIds).length > 0) {
           e.preventDefault();
-          ganttMultiSelected = {};
+          selectedTaskIds = {};
           selectedTaskId = null;
           renderGantt();
           refreshTaskTable();
@@ -9969,7 +10071,7 @@
           tasks = loaded;
           taskIdCounter = tasks.length + 1;
           selectedTaskId = null;
-          ganttMultiSelected = {};
+          selectedTaskIds = {};
           // emptyGroups/deletedGroups are session-local scratch state (groups created via
           // + Add Group with no tasks yet, groups pending separator-row deletion) — they
           // must never survive a Load, otherwise a group created in one version keeps
@@ -10000,7 +10102,7 @@
             tasks = [];
             taskIdCounter = 1;
             selectedTaskId = null;
-            ganttMultiSelected = {};
+            selectedTaskIds = {};
             emptyGroups = [];
             deletedGroups = [];
             refreshTaskTable();
@@ -10193,7 +10295,7 @@
         tasks = [];
         taskIdCounter = 1;
         selectedTaskId = null;
-        ganttMultiSelected = {};
+        selectedTaskIds = {};
         emptyGroups = [];
         deletedGroups = [];
         refreshTaskTable();
