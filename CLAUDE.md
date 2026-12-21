@@ -20,7 +20,7 @@ of empty "trigger: retry GitHub Pages deploy" commits exist only to kick a stuck
 
 | File | Role |
 |------|------|
-| `TIMELINE-V2.0.html` | **Active HTML frontend.** All chart rendering, drag-to-reschedule, Load/Save, print mode, the ⚙ Setup modal, the Version dropdown (multi-scenario task lists), and Baseline comparison (📍 Baseline popover) live here. Open this file directly in a browser to test. |
+| `TIMELINE-V2.01.html` | **Active HTML frontend.** All chart rendering, drag-to-reschedule, Load/Save, print mode, the ⚙ Setup modal, the Version dropdown (multi-scenario task lists), and Baseline comparison (📍 Baseline popover) live here. Open this file directly in a browser to test. |
 | `Code_V2.0.gs` | **Active backend.** Paste into the Google Sheet's Extensions → Apps Script editor and deploy as a Web App. |
 
 Every other `TIMELINE-V*.html` / `Code_V*.gs` file in the repo root is a **superseded version kept for
@@ -28,8 +28,9 @@ reference only** — do not edit them, and do not assume the highest-numbered fi
 one in active use; check `## Version History` at the bottom of this doc (and the file's own in-file
 `VERSION HISTORY` header comment) to confirm which pair is current before starting work. `TIMELINE-V1.29.html`
 / `Code_V1.29.gs` was the active pair before V2.0 cut the Baseline-comparison feature as a new pair — it's
-now frozen for reference like every other prior version. New feature/fix work happens by editing
-`TIMELINE-V2.0.html` and `Code_V2.0.gs` in place — bump to a new version pair only when explicitly asked to
+now frozen for reference like every other prior version. `TIMELINE-V2.0.html` is likewise frozen, at its state
+before V2.01; V2.01 is a frontend-only version, so its backend is still `Code_V2.0.gs`. New feature/fix work happens by editing
+`TIMELINE-V2.01.html` and `Code_V2.0.gs` in place — bump to a new version pair only when explicitly asked to
 cut one; mid-flight branch versions (e.g. a stray `TIMELINE-V1.30.html`) have historically been merged back
 into the active pair rather than kept, so don't assume a new numbered file should persist unless told to
 keep it.
@@ -39,7 +40,7 @@ keep it.
 - `index.html` (repo root) and `LA_COSTA/index.html`, `SANFORD_145/index.html` are **static GitHub Pages
   snapshots**, each frozen at whatever `TIMELINE-V*.html` state existed when it was copied in (all three
   were last touched in commit `271ff6e`, an old V1.15/V1.16-era snapshot — they are **not** kept in sync
-  with `TIMELINE-V2.0.html` automatically). If asked to update a deployed/hosted timeline, that means
+  with `TIMELINE-V2.01.html` automatically). If asked to update a deployed/hosted timeline, that means
   manually copying the current active HTML over the relevant `index.html` and committing — this repo has no
   automation that does it for you.
 - `PROJECTS/*.html` and the other files inside `LA_COSTA/` / `SANFORD_145/` are dated, per-client export
@@ -212,7 +213,7 @@ object on read.
 ## Common tasks
 
 - **Edit the status color map:** `STATUS_COLORS` in `Code_V2.0.gs`, and mirror in `STATUS_COLOR_MAP` inside
-  `TIMELINE-V2.0.html` if the change should also affect the "Status Colors" display toggle.
+  `TIMELINE-V2.01.html` if the change should also affect the "Status Colors" display toggle.
 - **Add a new chart setting:** add the key to `SETTINGS_KEYS` and describe it in `SETTINGS_DESCRIPTIONS` in
   `Code_V2.0.gs`, then read/write it from `collectSettings()` / `applySettings()` in the HTML frontend.
   Redeploy the Apps Script for the new key to actually persist.
@@ -221,15 +222,18 @@ object on read.
 - **Change how new tasks are appended on Save:** `saveBackToTaskList()` in `Code_V2.0.gs` — new rows go
   after the last row of their discipline group; unknown disciplines go to the bottom.
 - **Frontend changes (rendering, drag-to-reschedule, print mode, Load/Save, ⚙ Setup modal):** all in
-  `TIMELINE-V2.0.html`, a single self-contained file with no external dependencies to install. Open it
+  `TIMELINE-V2.01.html`, a single self-contained file with no external dependencies to install. Open it
   directly in a browser to iterate — there's no dev server or hot reload.
 
 ## Version history
 
-See the `VERSION HISTORY` comment block at the top of `TIMELINE-V2.0.html` and `Code_V2.0.gs` for the
+See the `VERSION HISTORY` comment block at the top of `TIMELINE-V2.01.html` and `Code_V2.0.gs` for the
 authoritative, detailed per-release changelog (both files carry their own). Highlights of the current
-(V2.0) state relative to earlier majors documented in prior revisions of this file:
+(V2.01) state relative to earlier majors documented in prior revisions of this file:
 
+- **V2.01** — Frontend only (backend stays `Code_V2.0.gs`). Task Properties and the Gantt share one
+  multi-selection (`selectedTaskIds`); new SHIFT controls in the selection bar move selected tasks by
+  days/weeks/months/years or to a date, preserving durations.
 - **V2.0** — Baseline comparison: link this version to **any other Version** (📍 Baseline popover's
   "Compare against" select, next to Version — see "Baseline comparison" under Apps Script architecture
   above) — a pure pointer, no data copied, so any Version can be any other Version's baseline and comparing
@@ -278,7 +282,7 @@ authoritative, detailed per-release changelog (both files carry their own). High
 - **V1.0–V1.08** — Baseline sheet import/export, `GANTT SETTINGS` tab, per-task color/type/style overrides
   in `GANTT TASK PARAMS`, section colors, NOTES column round-trip.
 
-New feature/fix work happens by editing `TIMELINE-V2.0.html` and `Code_V2.0.gs` in place — bump to a
+New feature/fix work happens by editing `TIMELINE-V2.01.html` and `Code_V2.0.gs` in place — bump to a
 new version pair only when explicitly asked to cut a new one. When making a change, prefer updating
 this summary only for genuinely repo-wide/structural shifts (new active file pair, new folder convention,
 new deployment step) — routine feature work should just extend the in-file `VERSION HISTORY` comments in
