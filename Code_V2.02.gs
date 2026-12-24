@@ -59,8 +59,10 @@
 //  V2.02  2026-12-24
 //    • New `variationScale` (days/weeks) and `showVariationColumn` settings
 //      for the VARIATION column in TIMELINE-V2.02.html. Redeploy required
-//      for either to persist;
-//      otherwise identical to Code_V2.01.gs.
+//      for either to persist.
+//    • New HIDEBASELINE column (last) in GANTT TASK PARAMS: per-task switch
+//      for the baseline ghost bar. Older tabs without it read as not hidden
+//      and gain the column on the next Save.
 //
 //  V2.01  2026-12-21
 //    • No functional change — identical to Code_V2.0.gs. Cut to pair with
@@ -460,6 +462,7 @@ function doGet(e) {
         if (p.style === 'solid')          { t.dashed = 'false'; t.dashedOutline = 'false'; }
         if (p.symbol) t.symbol = p.symbol;
         if (p.deps)   t.dependencies = p.deps;
+        t.hideBaseline = p.hideBaseline ? 'true' : 'false';
       }
       delete t._sheetMilestone; // internal flag — not sent to frontend
     });
@@ -1437,6 +1440,7 @@ function readTaskParams() {
   var colType   = cols['TYPE']   !== undefined ? cols['TYPE']   : (colId >= 0 ? 2 : 2);
   var colStyle  = cols['STYLE']  !== undefined ? cols['STYLE']  : (colId >= 0 ? 3 : 3);
   var colSymbol = cols['SYMBOL'] !== undefined ? cols['SYMBOL'] : (colId >= 0 ? 4 : 4);
+  var colHideBl = cols['HIDEBASELINE'];   // undefined in tabs saved before V2.02
   var colDeps   = cols['DEPS']   !== undefined ? cols['DEPS']   : (colId >= 0 ? 5 : 5);
 
   for (var r = hRow + 1; r < data.length; r++) {
@@ -1445,7 +1449,8 @@ function readTaskParams() {
       type:   String(data[r][colType]   || '').trim().toLowerCase(),
       style:  String(data[r][colStyle]  || '').trim().toLowerCase(),
       symbol: String(data[r][colSymbol] || '').trim(),
-      deps:   String(data[r][colDeps]   || '').trim()
+      deps:   String(data[r][colDeps]   || '').trim(),
+      hideBaseline: colHideBl !== undefined && String(data[r][colHideBl]).trim().toLowerCase() === 'true'
     };
 
     if (colId >= 0) {
@@ -1461,7 +1466,7 @@ function readTaskParams() {
 }
 
 // Write all task display params to GANTT TASK PARAMS.
-// Tab columns: TASKID | KEY | COLOR | TYPE | STYLE | SYMBOL | DEPS
+// Tab columns: TASKID | KEY | COLOR | TYPE | STYLE | SYMBOL | DEPS | HIDEBASELINE
 // KEY = normKey(DISC|TASKNAME) — human-readable backup; also used as fallback on Load
 // if task IDs are ever regenerated.
 // Rows are built before touching the sheet — if no tasks have a persistent ID yet,
@@ -1469,7 +1474,7 @@ function readTaskParams() {
 function writeTaskParams(tasks) {
   if (!tasks || !tasks.length) return;
 
-  var rows = [['TASKID', 'KEY', 'COLOR', 'TYPE', 'STYLE', 'SYMBOL', 'DEPS']];
+  var rows = [['TASKID', 'KEY', 'COLOR', 'TYPE', 'STYLE', 'SYMBOL', 'DEPS', 'HIDEBASELINE']];
 
   tasks.forEach(function(t) {
     var taskId = parseInt(t.taskId, 10);
@@ -1491,7 +1496,7 @@ function writeTaskParams(tasks) {
     var symbol = String(t.symbol || '').trim();
     var deps   = String(t.dependencies || '').trim();
 
-    rows.push([taskId, key, color, type, style, symbol, deps]);
+    rows.push([taskId, key, color, type, style, symbol, deps, String(t.hideBaseline) === 'true' ? 'true' : '']);
   });
 
   if (rows.length < 2) return; // nothing to write — do NOT clear the existing tab
@@ -1501,7 +1506,7 @@ function writeTaskParams(tasks) {
   if (!sh) sh = ss.insertSheet(TASK_PARAMS_SHEET);
 
   sh.clearContents();
-  sh.getRange(1, 1, rows.length, 7).setValues(rows);
+  sh.getRange(1, 1, rows.length, rows[0].length).setValues(rows);
   sh.hideSheet();
 }
 
