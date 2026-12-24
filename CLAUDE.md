@@ -216,7 +216,8 @@ object on read.
   `TIMELINE-V2.02.html` if the change should also affect the "Status Colors" display toggle.
 - **Add a new chart setting:** add the key to `SETTINGS_KEYS` and describe it in `SETTINGS_DESCRIPTIONS` in
   `Code_V2.02.gs`, then read/write it from `collectSettings()` / `applySettings()` in the HTML frontend.
-  Redeploy the Apps Script for the new key to actually persist.
+  Bump `BACKEND_REV` (.gs) and `REQUIRED_BACKEND_REV` (HTML) together so the chart warns when an older script is
+  still deployed. Redeploy the Apps Script for the new key to actually persist.
 - **Change which rows appear on the chart:** filter logic in `importFromTaskList()` in `Code_V2.02.gs`
   (currently: `SCHEDULE=TRUE` OR `MILESTONE=TRUE`, plus valid dates).
 - **Change how new tasks are appended on Save:** `saveBackToTaskList()` in `Code_V2.02.gs` — new rows go

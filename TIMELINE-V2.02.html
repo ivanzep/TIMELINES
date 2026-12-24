@@ -22,6 +22,14 @@
       reset. Affects the ghost bars on screen and in print; a group's ghost
       hides once all of its lines are hidden. VARIATION is not affected.
       Saved per task (HIDEBASELINE in GANTT TASK PARAMS; needs redeploy).
+    • The chart now warns on Load/Save when the deployed Apps Script is older
+      than this file. An old script silently dropped newer settings while the
+      chart still reported "Saved".
+    • Save now also reports settings / task-display write errors, which the
+      script returned but the chart ignored.
+    • Hide Tasks state is saved (`taskTableVisible`).
+    • The automatic second load, 2 s after opening, is skipped if you have
+      already made changes; it used to discard them.
 
   V2.02  2026-12-24
     • New DELTA column, right after DURATION, in Task Properties and in the
@@ -8763,13 +8771,11 @@
       // Hide / show task table
       var hideTasksBtn = document.getElementById('hide-tasks-btn');
       var taskTableWrapper = document.getElementById('task-table-wrapper');
-      var statusTextEl    = document.getElementById('status-text');
       if (hideTasksBtn) {
         hideTasksBtn.addEventListener('click', function() {
           taskTableVisible = !taskTableVisible;
-          taskTableWrapper.style.display = taskTableVisible ? '' : 'none';
-          if (statusTextEl) statusTextEl.style.display = taskTableVisible ? '' : 'none';
-          hideTasksBtn.textContent = taskTableVisible ? '▼ Hide Tasks' : '▲ Show Tasks';
+          _applyTaskTableVisible();
+          markDirty();
         });
       }
 
@@ -9732,6 +9738,7 @@
         taskListGroupSortMode: taskListGroupSortMode   || 'custom',
         taskTableColWidths:    JSON.stringify(taskTableColWidths),
         taskTableColVisible:   JSON.stringify(taskTableColVisible),
+        taskTableVisible:      taskTableVisible ? 'true' : 'false',
         taskListUseUniformRowColor: taskListUseUniformRowColor ? 'true' : 'false',
         taskListUniformRowColor:    taskListUniformRowColor    || '#94a3b8',
         taskListRowColorTint:       taskListRowColorTint,
@@ -9739,6 +9746,13 @@
         taskListWrapText:           taskListWrapText ? 'true' : 'false',
         taskPrintHeaderColor:       taskPrintHeaderColor       || '#1e293b'
       };
+    }
+
+    function _applyTaskTableVisible() {
+      var show = taskTableVisible ? '' : 'none';
+      document.getElementById('task-table-wrapper').style.display = show;
+      document.getElementById('status-text').style.display = show;
+      document.getElementById('hide-tasks-btn').textContent = taskTableVisible ? '▼ Hide Tasks' : '▲ Show Tasks';
     }
 
     // Apply a flat key/value settings object to all UI state variables.
@@ -10088,6 +10102,11 @@
         updateTaskListGroupSortButtons();
       }
 
+      if (s.taskTableVisible !== undefined) {
+        taskTableVisible = String(s.taskTableVisible).toLowerCase() !== 'false'; // blank = shown
+        _applyTaskTableVisible();
+      }
+
       // Restore Task Properties table column widths / visibility
       if (s.taskTableColWidths || s.taskTableColVisible) {
         try { if (s.taskTableColWidths)  taskTableColWidths  = JSON.parse(s.taskTableColWidths)  || {}; } catch(e) {}
@@ -10140,6 +10159,24 @@
     // forceEmptyClear=true clears any in-memory tasks when the loaded sheet is
     // empty (used when switching versions, so a genuinely empty scenario doesn't
     // keep showing the previous version's tasks — see the empty-response branch below)
+    // Must match BACKEND_REV in the .gs file — bump both when adding a saved key/column.
+    var REQUIRED_BACKEND_REV = 1;
+    var _staleBackendAlerted = false;
+    // Returns true (and flags it in the status area) when the deployed script is too old
+    // to store everything this file saves. alertUser: also pop up, once per session.
+    function _warnIfBackendStale(data, alertUser) {
+      if ((parseInt(data.backendRev, 10) || 0) >= REQUIRED_BACKEND_REV) return false;
+      _syncDot('warn', 'Script out of date');
+      if (statusText) statusText.textContent = '⚠ The Apps Script on this sheet is out of date, so some settings will not be saved. Deploy the Code .gs file that matches this chart.';
+      if (alertUser && !_staleBackendAlerted) {
+        _staleBackendAlerted = true;
+        alert('Tasks were saved, but the Apps Script on this sheet is out of date.\n\n' +
+          'Newer settings (hidden baselines, Variation options, Hide Tasks) were NOT saved.\n\n' +
+          'To fix: paste the matching Code .gs file into Extensions > Apps Script and save it, then Deploy > Manage deployments > pencil > Version: New version > Deploy. Then save here again.');
+      }
+      return true;
+    }
+
     async function loadFromSheets(silent, forceEmptyClear) {
       console.log('[GANTT] loadFromSheets called — sheetsURL:', sheetsURL || '(empty)', '| silent:', !!silent);
       if (!sheetsURL) { if (!silent) alert('No Google Sheets connection set up yet.\nClick ⚙ Setup to add your Apps Script URL.'); return; }
@@ -10286,6 +10323,7 @@
           _syncDot('ok', 'Loaded ' + loaded.length + ' tasks');
           if (statusText) statusText.textContent = '☁ Loaded ' + loaded.length + ' tasks from Google Sheets at ' + new Date().toLocaleTimeString();
           _setSheetNameDisplay(data.spreadsheetName || 'Google Sheets', data.spreadsheetUrl);
+          _warnIfBackendStale(data, false);
         } else {
           if (forceEmptyClear) {
             tasks = [];
@@ -10847,7 +10885,7 @@
         if (result.success) {
           deletedGroups = []; // backend has processed them — clear so they're not re-sent
           clearDirty();
-          var _anyErr = result.taskError || result.groupSepError || result.versionsError;
+          var _anyErr = result.taskError || result.taskParamsError || result.settingsError || result.groupSepError || result.versionsError;
           if (_anyErr) {
             _syncDot('warn', 'Saved with errors');
             if (statusText) statusText.textContent = '⚠ Saved with errors: ' + _anyErr;
@@ -10855,6 +10893,7 @@
           } else {
             _syncDot('ok', 'Saved ' + tasks.length + ' tasks');
             if (statusText) statusText.textContent = '☁ Saved ' + tasks.length + ' tasks to Google Sheets at ' + new Date().toLocaleTimeString();
+            _warnIfBackendStale(result, true);
           }
         } else {
           throw new Error(result.error || 'Unknown error from script');
@@ -10924,7 +10963,7 @@
         // First silent load, then a second load 2 s later to pick up saved colours
         // from GANTT TASK PARAMS (which may have been written on a previous session's Save).
         loadFromSheets(true).then(function() {
-          setTimeout(function() { loadFromSheets(true); }, 2000);
+          setTimeout(function() { if (!_isDirty) loadFromSheets(true); }, 2000);
         });
       } else {
         _syncDot('', 'Not connected');

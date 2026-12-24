@@ -63,6 +63,9 @@
 //    • New HIDEBASELINE column (last) in GANTT TASK PARAMS: per-task switch
 //      for the baseline ghost bar. Older tabs without it read as not hidden
 //      and gain the column on the next Save.
+//    • New `taskTableVisible` setting (Hide Tasks button state).
+//    • Responses carry backendRev so the chart can tell when the deployed
+//      script is out of date.
 //
 //  V2.01  2026-12-21
 //    • No functional change — identical to Code_V2.0.gs. Cut to pair with
@@ -619,6 +622,7 @@ function doPost(e) {
 }
 
 function buildResponse(data) {
+  data.backendRev = BACKEND_REV;
   return ContentService
     .createTextOutput(JSON.stringify(data))
     .setMimeType(ContentService.MimeType.JSON);
@@ -1520,6 +1524,11 @@ function writeTaskParams(tasks) {
 //  so the HTML frontend receives the format applySettings() expects.
 // ============================================================
 
+// Returned by every Load/Save so the chart can warn when an older script is
+// deployed (which silently drops settings it doesn't know). Bump this together
+// with REQUIRED_BACKEND_REV in the HTML whenever a new key/column is added.
+var BACKEND_REV = 1;
+
 var SETTINGS_KEYS = [
   'projectName', 'projectSubtitle', 'projectDate', 'projectNote',
   'userLabelWidth', 'ganttBarFontSize', 'showTodayLine', 'darkMode',
@@ -1541,7 +1550,7 @@ var SETTINGS_KEYS = [
   'tabOrder', 'tabVisible',
   'showBaseline', 'baselineCapturedAt', 'baselineVersionTaskSheetName', 'baselineColor', 'variationScale',
   'taskListGroupSortMode',
-  'taskTableColWidths', 'taskTableColVisible',
+  'taskTableColWidths', 'taskTableColVisible', 'taskTableVisible',
   'taskListUseUniformRowColor', 'taskListUniformRowColor', 'taskListRowColorTint',
   'taskListGroupTextColor', 'taskListWrapText', 'taskPrintHeaderColor'
 ];
@@ -1612,6 +1621,7 @@ var SETTINGS_DESCRIPTIONS = {
   baselineColor:           'Hex color used for baseline ghost bars/markers, in both the live Timeline and Print Preview (empty = default slate)',
   taskListGroupSortMode:   'Task Properties group ordering mode — date | alpha | custom',
   taskTableColWidths:      'JSON object: Task Properties table column widths in px, keyed by column key',
+  taskTableVisible:        'Task Properties table shown (true) or collapsed with Hide Tasks (false); empty = true',
   taskTableColVisible:     'JSON object: Task Properties table column visibility, keyed by column key (false = hidden)',
   taskListUseUniformRowColor: 'When true, every Task Properties group header row uses taskListUniformRowColor instead of that group\'s own assigned color (true/false)',
   taskListUniformRowColor:    'Hex color used for all Task Properties group header rows when taskListUseUniformRowColor is true',
