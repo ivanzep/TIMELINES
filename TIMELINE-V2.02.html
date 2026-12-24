@@ -5440,7 +5440,7 @@
           : Math.abs(_delta) + (Math.abs(_delta) === 1 ? ' day ' : ' days ') + (_delta > 0 ? 'behind' : 'ahead of') + ' baseline';
       } else {
         tdDelta.style.color = tdBlStart.style.color = tdBlEnd.style.color = 'var(--text-muted)';
-        tdDelta.title = 'No matching task in the baseline';
+        tdDelta.title = task.hideBaseline ? 'Hidden for this line, along with its baseline' : 'No matching task in the baseline';
       }
       tr.appendChild(tdDelta);
       tr.appendChild(tdBlStart);
