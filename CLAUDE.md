@@ -29,8 +29,7 @@ one in active use; check `## Version History` at the bottom of this doc (and the
 `VERSION HISTORY` header comment) to confirm which pair is current before starting work. `TIMELINE-V1.29.html`
 / `Code_V1.29.gs` was the active pair before V2.0 cut the Baseline-comparison feature as a new pair — it's
 now frozen for reference like every other prior version. The V2.0 and V2.01
-pairs are likewise frozen. `Code_V2.02.gs` is functionally identical to `Code_V2.0.gs`, cut for parity (always
-cut both files together). New feature/fix work happens by editing
+pairs are likewise frozen. Always cut both files together, even if only one changes. New feature/fix work happens by editing
 `TIMELINE-V2.02.html` and `Code_V2.02.gs` in place — bump to a new version pair only when explicitly asked to
 cut one; mid-flight branch versions (e.g. a stray `TIMELINE-V1.30.html`) have historically been merged back
 into the active pair rather than kept, so don't assume a new numbered file should persist unless told to
@@ -182,7 +181,7 @@ layout (label width, font size, dark/flat mode, bar text color), independent per
 ordering, column visibility toggles, print/zoom state, dependencies, today-line color, status-color toggle,
 the configurable `taskSheetName`, persisted sort/tab state (`sortColumn`, `sortDirection`, `currentTab`,
 `tabOrder`, `tabVisible`), the Kanban tab's `kanbanBoards`/`kanbanTextSize`, and Baseline comparison's
-`showBaseline` / `baselineColor` / `baselineCapturedAt` / `baselineVersionTaskSheetName` (which Version, if
+`showBaseline` / `baselineColor` / `variationScale` / `baselineCapturedAt` / `baselineVersionTaskSheetName` (which Version, if
 any, this version is compared against — see Baseline comparison below). **Section colors** are the one
 exception: stored as individual
 `groupColor.DISCIPLINE_NAME: #hexcolor` rows (one per discipline, sorted A–Z) rather than as a key in
@@ -232,9 +231,10 @@ See the `VERSION HISTORY` comment block at the top of `TIMELINE-V2.02.html` and 
 authoritative, detailed per-release changelog (both files carry their own). Highlights of the current
 (V2.02) state relative to earlier majors documented in prior revisions of this file:
 
-- **V2.02** — Frontend changes only. DELTA column (days/weeks behind or ahead of the linked Baseline) after
+- **V2.02** — VARIATION column ("delta" in code; days or decimal weeks per the `variationScale` setting; behind or ahead of the linked Baseline) after
   DURATION in Task Properties and the Gantt, shown only while a Baseline is active (`_baselineActive()`);
-  replaces V2.0's VARIANCE (DAYS) column. Also in both print modes.
+  replaces V2.0's VARIANCE (DAYS) column. Also in both
+  print modes, each with its own Variation checkbox.
 - **V2.01** — Frontend changes only (`Code_V2.01.gs` is identical to V2.0 apart from its header). Task Properties and the Gantt share one
   multi-selection (`selectedTaskIds`); new SHIFT controls in the selection bar move selected tasks by
   days/weeks/months/years or to a date, preserving durations.

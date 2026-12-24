@@ -5,6 +5,15 @@
 
   VERSION HISTORY
   ───────────────
+  V2.02  2026-12-24 (cont'd)
+    • DELTA column renamed VARIATION everywhere it is shown.
+    • New "Variation in" Days/Weeks select in the Baseline popover
+      (`variationScale` setting; needs Code_V2.02.gs redeployed to persist).
+      Days: "+10d"; Weeks: one decimal, "+1.4w". Applies to Task Properties,
+      the Gantt and both print previews.
+    • New "Variation" checkbox in the Gantt and Task List print previews,
+      independent of the Baseline checkbox and the live toggle.
+
   V2.02  2026-12-24
     • New DELTA column, right after DURATION, in Task Properties and in the
       Gantt's left panel. Shows how far each task has slipped against the
@@ -1862,6 +1871,11 @@
                     <select id="baseline-version-select" class="secondary" style="width:100%;">
                       <option value="">(none)</option>
                     </select>
+                    <label for="variation-scale-select" style="display:block;font-size:0.66rem;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:var(--text-muted);margin-top:9px;margin-bottom:3px;">Variation in</label>
+                    <select id="variation-scale-select" class="secondary" style="width:100%;" title="Unit of the VARIATION column, on screen and in print">
+                      <option value="days">Days</option>
+                      <option value="weeks">Weeks</option>
+                    </select>
                     <div id="baseline-captured-label" style="font-size:0.7rem;color:var(--text-muted);margin-top:6px;"></div>
                     <div id="baseline-unmatched-label" style="font-size:0.7rem;color:#f59e0b;margin-top:2px;display:none;"></div>
                   </div>
@@ -2249,7 +2263,7 @@
               <th data-sort="start" data-col="start">START DATE<span class="col-resize-handle" data-col="start"></span></th>
               <th data-sort="end" data-col="end">END DATE<span class="col-resize-handle" data-col="end"></span></th>
               <th data-col="duration">DURATION (WKS)<span class="col-resize-handle" data-col="duration"></span></th>
-              <th data-col="delta" title="Days/weeks behind (+) or ahead (-) of the baseline">DELTA<span class="col-resize-handle" data-col="delta"></span></th>
+              <th data-col="delta" title="Behind (+) or ahead (-) of the baseline. Set days/weeks in the Baseline menu">VARIATION<span class="col-resize-handle" data-col="delta"></span></th>
               <th data-col="baselineStart">BASELINE START<span class="col-resize-handle" data-col="baselineStart"></span></th>
               <th data-col="baselineEnd">BASELINE END<span class="col-resize-handle" data-col="baselineEnd"></span></th>
               <th data-sort="symbol" data-col="symbol">SYMBOL<span class="col-resize-handle" data-col="symbol"></span></th>
@@ -2448,7 +2462,7 @@
     var DATE_COL_W         = 160;      // total width of both date columns (80px each)
     var showDurationColumn = true;     // DURATION column appears to the right of END (or label if no date cols)
     var DURATION_COL_W     = 60;       // width of the duration column
-    var DELTA_COL_W        = 70;       // width of the DELTA column (only shown while a baseline is active)
+    var DELTA_COL_W        = 84;       // width of the VARIATION column ("delta" in code; only shown while a baseline is active)
     var BASELINE_BAND_H    = 13;       // px added to a row's height when it (or, in flat mode, its discipline) has a baseline entry — interactive Timeline tab
     var taskRowTint        = 50;       // 0–100: opacity of grey alternating stripe in task label column (0=none, 50=default)
     var tableZebra         = true;     // alternating row tint in task properties table
@@ -2617,14 +2631,14 @@
     var TASK_COL_KEYS = ['color','name','group','person','type','start','end','duration','delta','baselineStart','baselineEnd','symbol','status','style','notes','deps'];
     var TASK_COL_LABELS = {
       color: 'Color', name: 'Task', group: 'Discipline', person: 'Person', type: 'Type',
-      start: 'Start Date', end: 'End Date', duration: 'Duration (wks)', delta: 'Delta (vs baseline)',
+      start: 'Start Date', end: 'End Date', duration: 'Duration (wks)', delta: 'Variation (vs baseline)',
       baselineStart: 'Baseline Start', baselineEnd: 'Baseline End',
       symbol: 'Symbol', status: 'Status', style: 'Style', notes: 'Notes', deps: 'Deps'
     };
     var TASK_COL_STORAGE_KEY = 'ganttTaskTableColPrefs.v1';
     var TASK_COL_DEFAULT_WIDTHS = {
       check: 24, grip: 28, color: 34, name: 200, group: 130, person: 140, type: 100,
-      start: 130, end: 130, duration: 110, delta: 90, baselineStart: 110, baselineEnd: 110,
+      start: 130, end: 130, duration: 110, delta: 110, baselineStart: 110, baselineEnd: 110,
       symbol: 70, status: 160,
       style: 130, notes: 200, deps: 70, actions: 40
     };
@@ -2669,6 +2683,7 @@
       return v === BASELINE_DEFAULT_SENTINEL ? '' : v;
     }
     var baselineColor   = '#94a3b8';       // ghost bar/marker color — customizable, shared by live + print
+    var variationScale  = 'days';          // 'days' | 'weeks' — unit of the VARIATION column, live + print
     var baselineCapturedAt = '';  // ISO string — when the link was last set/changed (informational)
     var baselineById       = {};  // taskId -> {type, start:Date, end:Date, group}
     var baselineByKey      = {};  // normKey(group|name) -> {type, start:Date, end:Date, group} — fallback if taskId lookup misses
@@ -2691,7 +2706,7 @@
       return baselineByKey[k] || null;
     }
 
-    // True while a baseline is linked, loaded and switched on — gates the DELTA column.
+    // True while a baseline is linked, loaded and switched on — gates the VARIATION column.
     function _baselineActive() {
       return showBaseline && !!baselineVersionTaskSheetName && Object.keys(baselineByKey).length > 0;
     }
@@ -2710,12 +2725,11 @@
       return range && liveEnd ? daysBetween(range.end, liveEnd) : null;
     }
 
-    // 10 -> "+1w 3d", -4 -> "-4d", 0 -> "0d", null -> "—"
+    // In the user's variationScale: 10 -> "+10d" or "+1.4w"; null -> "—"
     function fmtDelta(days) {
       if (days === null) return '—';
-      var n = Math.abs(days), w = Math.floor(n / 7), d = n % 7;
-      var txt = w ? w + 'w' + (d ? ' ' + d + 'd' : '') : d + 'd';
-      return (days > 0 ? '+' : days < 0 ? '-' : '') + txt;
+      var txt = variationScale === 'weeks' ? Math.round(days / 7 * 10) / 10 + 'w' : days + 'd';
+      return (days > 0 ? '+' : '') + txt;
     }
 
     // Red = delayed, green = ahead, otherwise the caller's normal text color.
@@ -2837,6 +2851,7 @@
       }
       _buildBaselineVersionOptions();
       if (colorPicker) colorPicker.value = baselineColor || '#94a3b8';
+      document.getElementById('variation-scale-select').value = variationScale;
       if (capturedLabel) {
         capturedLabel.textContent = hasBaseline
           ? 'Comparing against "' + _versionDisplayName(_baselineActualTaskSheetName(baselineVersionTaskSheetName)) + '"' +
@@ -2907,7 +2922,14 @@
       if (cb) cb.addEventListener('change', function() {
         showBaseline = cb.checked;
         markDirty();
-        applyTaskTableColWidths(); // DELTA column follows this toggle
+        applyTaskTableColWidths(); // VARIATION column follows this toggle
+        renderGantt();
+      });
+
+      document.getElementById('variation-scale-select').addEventListener('change', function() {
+        variationScale = this.value;
+        markDirty();
+        refreshTaskTable();
         renderGantt();
       });
 
@@ -4857,7 +4879,7 @@
     // -----------------------------
     function refreshTaskTable() {
       updateBatchBar();
-      applyTaskTableColWidths(); // DELTA column comes and goes with the baseline
+      applyTaskTableColWidths(); // VARIATION column comes and goes with the baseline
       taskTableBody.innerHTML = '';
 
       // Build ordered list of discipline groups + tasks within each
@@ -6096,7 +6118,7 @@
           deltaHdr.setAttribute('font-weight', '700');
           deltaHdr.setAttribute('fill', mutedFill);
           deltaHdr.setAttribute('letter-spacing', '0.08em');
-          deltaHdr.textContent = 'DELTA';
+          deltaHdr.textContent = 'VARIATION';
           svg.appendChild(deltaHdr);
         }
       }
@@ -9639,6 +9661,7 @@
         baselineCapturedAt:    baselineCapturedAt || '',
         baselineVersionTaskSheetName: baselineVersionTaskSheetName || '',
         baselineColor:         baselineColor || '#94a3b8',
+        variationScale:        variationScale,
         kanbanBoards:          JSON.stringify(kanbanBoards || []),
         kanbanTextSize:        kanbanTextSize || 'md',
         taskListGroupSortMode: taskListGroupSortMode   || 'custom',
@@ -9952,6 +9975,10 @@
       }
       if (s.baselineVersionTaskSheetName !== undefined) {
         baselineVersionTaskSheetName = s.baselineVersionTaskSheetName || '';
+      }
+      if (s.variationScale !== undefined) {
+        variationScale = s.variationScale === 'weeks' ? 'weeks' : 'days';
+        document.getElementById('variation-scale-select').value = variationScale;
       }
       if (s.baselineColor !== undefined) {
         baselineColor = s.baselineColor || '#94a3b8';
@@ -11225,7 +11252,7 @@
       var rawLw = opts.labelW;               // label column only
       var dcW   = opts.dateColW  || 0;       // date columns width (0 when hidden)
       var durW  = opts.durColW   || 0;       // duration column width (0 when hidden)
-      var delW  = opts.deltaColW || 0;       // delta column width (0 when baseline printing is off)
+      var delW  = opts.deltaColW || 0;       // delta column width (0 when hidden)
       var lw    = rawLw + dcW + durW + delW; // total left panel; timeline starts at mL+lw
       var tw  = opts.timelineW;
       var rH  = opts.rulerH;
@@ -11364,11 +11391,11 @@
         txt('WKS', {x:durHdrX + durW/2, y:rulerY+rH/2+durHdrFs*0.4, 'text-anchor':'middle', 'font-size':durHdrFs, fill:'#475569', 'font-weight':'700'});
         line(durHdrX, rulerY, durHdrX, rulerY+rH, '#94a3b8', 0.75);
       }
-      // Delta column header when printing the baseline (always the last side column)
+      // Delta column header when enabled (always the last side column)
       if (delW > 0) {
         var delHdrFs = Math.max(4, fs - 2);
         rect(mL+lw-delW, rulerY, delW, rH, '#e2e8f0');
-        txt('DELTA', {x:mL+lw-delW/2, y:rulerY+rH/2+delHdrFs*0.4, 'text-anchor':'middle', 'font-size':delHdrFs, fill:'#475569', 'font-weight':'700'});
+        txt('VARIATION', {x:mL+lw-delW/2, y:rulerY+rH/2+delHdrFs*0.4, 'text-anchor':'middle', 'font-size':delHdrFs, fill:'#475569', 'font-weight':'700'});
         line(mL+lw-delW, rulerY, mL+lw-delW, rulerY+rH, '#94a3b8', 0.75);
       }
       function deltaCell(ry, days, color) {
@@ -12246,9 +12273,10 @@
       var prDateColW = prShowDateCols ? _prDateColEachW * 2 : 0; // START + END
       var prDurColW  = prShowDurCol   ? _prDurColEachW      : 0;
       var prShowBaselineEl = document.getElementById('pr-show-baseline');
-      var _prShowBaseline = !!(prShowBaselineEl && prShowBaselineEl.checked) &&
-        tasks.some(function(t) { return !!_baselineFor(t); });
-      var prDeltaColW = _prShowBaseline ? Math.max(50, Math.round(8 * fontSize * 0.62) + 12) : 0; // e.g. "+12w 3d"
+      var _prHasBaseline = tasks.some(function(t) { return !!_baselineFor(t); });
+      var _prShowBaseline = !!(prShowBaselineEl && prShowBaselineEl.checked) && _prHasBaseline;
+      var _prShowVariation = document.getElementById('pr-variation-col').checked && _prHasBaseline;
+      var prDeltaColW = _prShowVariation ? Math.max(60, Math.round(9 * fontSize * 0.62) + 14) : 0; // header "VARIATION" = 9 chars
       var timelineW = Math.max(60, usableW - labelW - prDateColW - prDurColW - prDeltaColW);
 
       // Date bounds from tasks
@@ -12396,7 +12424,7 @@
         font: _g('pr-font'), titleFont: _g('pr-title-font'),
         split: _gc('pr-split'), months: _g('pr-months'),
         deps: _gc('pr-deps'), dateCols: _gc('pr-date-cols'), durCol: _gc('pr-dur-col'),
-        showBaseline: _gc('pr-show-baseline'),
+        showBaseline: _gc('pr-show-baseline'), variationCol: _gc('pr-variation-col'),
         mt: _g('pr-mt'), mb: _g('pr-mb'), ml: _g('pr-ml'), mr: _g('pr-mr'),
         logoH: _g('pr-logo-h'), zoom: prZoom
       };
@@ -12421,7 +12449,7 @@
         _sv('pr-font', s.font); _sv('pr-title-font', s.titleFont);
         _sc('pr-split', s.split); _s('pr-months', s.months);
         _sc('pr-deps', s.deps); _sc('pr-date-cols', s.dateCols); _sc('pr-dur-col', s.durCol);
-        _sc('pr-show-baseline', s.showBaseline);
+        _sc('pr-show-baseline', s.showBaseline); _sc('pr-variation-col', s.variationCol);
         _s('pr-mt', s.mt); _s('pr-mb', s.mb); _s('pr-ml', s.ml); _s('pr-mr', s.mr);
         if (s.logoH != null) {
           var lhEl = document.getElementById('pr-logo-h');
@@ -12442,7 +12470,7 @@
       return {
         size: _g('tp-size'), orient: _g('tp-orient'),
         titleFont: _g('tp-title-font'), font: _g('tp-font'), rowh: _g('tp-rowh'),
-        colDates: _gc('tp-col-dates'), colDur: _gc('tp-col-dur'),
+        colDates: _gc('tp-col-dates'), colDur: _gc('tp-col-dur'), colVariation: _gc('tp-col-variation'),
         colStatus: _gc('tp-col-status'), colNotes: _gc('tp-col-notes'), colType: _gc('tp-col-type'),
         mt: _g('tp-mt'), mb: _g('tp-mb'), ml: _g('tp-ml'), mr: _g('tp-mr'),
         gridLines: _gc('tp-grid-lines'), zebra: _gc('tp-zebra'), colorMarks: _gc('tp-color-marks'),
@@ -12467,7 +12495,7 @@
         function _sc(id, v) { if (v == null) return; var e = document.getElementById(id); if (e) e.checked = !!v; }
         _s('tp-size', s.size); _s('tp-orient', s.orient);
         _sv('tp-title-font', s.titleFont); _sv('tp-font', s.font); _sv('tp-rowh', s.rowh);
-        _sc('tp-col-dates', s.colDates); _sc('tp-col-dur', s.colDur);
+        _sc('tp-col-dates', s.colDates); _sc('tp-col-dur', s.colDur); _sc('tp-col-variation', s.colVariation);
         _sc('tp-col-status', s.colStatus); _sc('tp-col-notes', s.colNotes); _sc('tp-col-type', s.colType);
         _s('tp-mt', s.mt); _s('tp-mb', s.mb); _s('tp-ml', s.ml); _s('tp-mr', s.mr);
         _sc('tp-grid-lines', s.gridLines); _sc('tp-zebra', s.zebra); _sc('tp-color-marks', s.colorMarks);
@@ -12656,6 +12684,7 @@
       if (prDateColsEl) prDateColsEl.addEventListener('change', reRender);
       var prDurColEl = document.getElementById('pr-dur-col');
       if (prDurColEl) prDurColEl.addEventListener('change', reRender);
+      document.getElementById('pr-variation-col').addEventListener('change', reRender);
       var prShowBaselineEl = document.getElementById('pr-show-baseline');
       if (prShowBaselineEl) prShowBaselineEl.addEventListener('change', reRender);
       ['pr-labelw','pr-rowh','pr-font','pr-title-font','pr-logo-h'].forEach(function(id) {
@@ -12760,6 +12789,7 @@
         rowH: parseInt(document.getElementById('tp-rowh').value, 10),
         showDates:     document.getElementById('tp-col-dates').checked,
         showDur:       document.getElementById('tp-col-dur').checked,
+        showVariation: document.getElementById('tp-col-variation').checked && tasks.some(function(t) { return !!_baselineFor(t); }),
         showStatus:    document.getElementById('tp-col-status').checked,
         showNotes:     document.getElementById('tp-col-notes').checked,
         showType:      document.getElementById('tp-col-type').checked,
@@ -12873,7 +12903,7 @@
       if (opts.showDates)  cols.push({ key:'start',    label:'START',    flex:1 });
       if (opts.showDates)  cols.push({ key:'end',      label:'END',      flex:1 });
       if (opts.showDur)    cols.push({ key:'dur',      label:'WKS',      flex:0.5 });
-      if (_baselineActive()) cols.push({ key:'delta',  label:'DELTA',    flex:0.9 });
+      if (opts.showVariation) cols.push({ key:'delta', label:'VARIATION', flex:0.9 });
       if (opts.showStatus) cols.push({ key:'status',   label:'STATUS',   flex:1.2 });
       if (opts.showNotes)  cols.push({ key:'notes',    label:'NOTES',    flex:2.5 });
 
@@ -13059,7 +13089,7 @@
           reRender();
         });
       });
-      ['tp-col-dates','tp-col-dur','tp-col-status','tp-col-notes','tp-col-type','tp-grid-lines','tp-zebra','tp-color-marks'].forEach(function(id) {
+      ['tp-col-dates','tp-col-dur','tp-col-variation','tp-col-status','tp-col-notes','tp-col-type','tp-grid-lines','tp-zebra','tp-color-marks'].forEach(function(id) {
         document.getElementById(id).addEventListener('change', reRender);
       });
 
@@ -13475,6 +13505,7 @@
             <div class="pr-sec-label">Columns</div>
             <label class="pr-row"><input type="checkbox" id="tp-col-dates" checked /> Dates</label>
             <label class="pr-row"><input type="checkbox" id="tp-col-dur" checked /> Duration</label>
+            <label class="pr-row" title="Days/weeks behind or ahead of the linked baseline"><input type="checkbox" id="tp-col-variation" checked /> Variation</label>
             <label class="pr-row"><input type="checkbox" id="tp-col-status" checked /> Status</label>
             <label class="pr-row"><input type="checkbox" id="tp-col-notes" checked /> Notes</label>
             <label class="pr-row"><input type="checkbox" id="tp-col-type" /> Type</label>
@@ -13631,6 +13662,7 @@
             <label class="pr-row"><input type="checkbox" id="pr-deps" checked /> Deps</label>
             <label class="pr-row"><input type="checkbox" id="pr-date-cols" /> Date cols</label>
             <label class="pr-row"><input type="checkbox" id="pr-dur-col" /> Duration</label>
+            <label class="pr-row" title="Days/weeks behind or ahead of the linked baseline"><input type="checkbox" id="pr-variation-col" /> Variation</label>
             <label class="pr-row" title="Independent of the live Timeline's Show Baseline toggle"><input type="checkbox" id="pr-show-baseline" /> Baseline</label>
           </div>
 

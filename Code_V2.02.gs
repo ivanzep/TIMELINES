@@ -57,8 +57,9 @@
 //  VERSION HISTORY
 //  ───────────────
 //  V2.02  2026-12-24
-//    • No functional change — identical to Code_V2.01.gs. Cut to pair with
-//      TIMELINE-V2.02.html; no redeploy needed if V2.0 or V2.01 is deployed.
+//    • New `variationScale` setting (days/weeks) for the VARIATION column in
+//      TIMELINE-V2.02.html. Redeploy required for the choice to persist;
+//      otherwise identical to Code_V2.01.gs.
 //
 //  V2.01  2026-12-21
 //    • No functional change — identical to Code_V2.0.gs. Cut to pair with
@@ -1532,7 +1533,7 @@ var SETTINGS_KEYS = [
   'taskSheetName',
   'sortColumn', 'sortDirection', 'currentTab',
   'tabOrder', 'tabVisible',
-  'showBaseline', 'baselineCapturedAt', 'baselineVersionTaskSheetName', 'baselineColor',
+  'showBaseline', 'baselineCapturedAt', 'baselineVersionTaskSheetName', 'baselineColor', 'variationScale',
   'taskListGroupSortMode',
   'taskTableColWidths', 'taskTableColVisible',
   'taskListUseUniformRowColor', 'taskListUniformRowColor', 'taskListRowColorTint',
@@ -1600,6 +1601,7 @@ var SETTINGS_DESCRIPTIONS = {
   showBaseline:            'Show the baseline overlay under bars/milestones/flags/group bars (true/false)',
   baselineCapturedAt:      'ISO timestamp of when the baseline link was last set/changed for this version (empty = no baseline linked)',
   baselineVersionTaskSheetName: 'Task sheet name of the Version this version is linked to for comparison (empty = none linked). Any Version can be linked as any other Version\'s baseline — this is a live pointer, not a copy; a special sentinel value represents "the Default version" since \'\' already means "none linked" here',
+  variationScale:          'Unit of the VARIATION column (vs. baseline): days or weeks (empty = days)',
   baselineColor:           'Hex color used for baseline ghost bars/markers, in both the live Timeline and Print Preview (empty = default slate)',
   taskListGroupSortMode:   'Task Properties group ordering mode — date | alpha | custom',
   taskTableColWidths:      'JSON object: Task Properties table column widths in px, keyed by column key',
