@@ -13,6 +13,9 @@
       the Gantt and both print previews.
     • New "Variation" checkbox in the Gantt and Task List print previews,
       independent of the Baseline checkbox and the live toggle.
+    • New "Variation" checkbox in the Gantt view settings (Chart section)
+      shows/hides the column on the Gantt only; Task Properties keeps its
+      own switch under Columns. Saved as `showVariationColumn`.
 
   V2.02  2026-12-24
     • New DELTA column, right after DURATION, in Task Properties and in the
@@ -1964,6 +1967,7 @@
                 <label class="sb-row"><input type="checkbox" id="opt-show-group-bars" checked /> Group Bars</label>
                 <label class="sb-row"><input type="checkbox" id="opt-date-cols" /> Date Cols</label>
                 <label class="sb-row"><input type="checkbox" id="opt-dur-col" /> Duration</label>
+                <label class="sb-row" title="Days/weeks behind or ahead of the baseline. Shows only while a baseline is active"><input type="checkbox" id="opt-variation-col" checked /> Variation</label>
               </div>
 
               <!-- Sort Groups -->
@@ -2462,6 +2466,7 @@
     var DATE_COL_W         = 160;      // total width of both date columns (80px each)
     var showDurationColumn = true;     // DURATION column appears to the right of END (or label if no date cols)
     var DURATION_COL_W     = 60;       // width of the duration column
+    var showVariationColumn = true;    // VARIATION column in the Gantt (still needs an active baseline)
     var DELTA_COL_W        = 84;       // width of the VARIATION column ("delta" in code; only shown while a baseline is active)
     var BASELINE_BAND_H    = 13;       // px added to a row's height when it (or, in flat mode, its discipline) has a baseline entry — interactive Timeline tab
     var taskRowTint        = 50;       // 0–100: opacity of grey alternating stripe in task label column (0=none, 50=default)
@@ -2710,6 +2715,9 @@
     function _baselineActive() {
       return showBaseline && !!baselineVersionTaskSheetName && Object.keys(baselineByKey).length > 0;
     }
+
+    // The Gantt's column also has its own checkbox (Settings > Chart > Variation).
+    function _ganttVariationVisible() { return showVariationColumn && _baselineActive(); }
 
     // Days behind (+) or ahead (-) of baseline; null when the task has no baseline
     // match. Compares END dates for bars, START dates for milestones/flags.
@@ -5760,7 +5768,7 @@
       var lastTickEnd = nextTickDate(ticks[ticks.length - 1], currentScale);
 
       var leftLabelWidth = userLabelWidth;
-      var sideWidth = leftLabelWidth + (showDateColumns ? DATE_COL_W : 0) + (showDurationColumn ? DURATION_COL_W : 0) + (_baselineActive() ? DELTA_COL_W : 0);
+      var sideWidth = leftLabelWidth + (showDateColumns ? DATE_COL_W : 0) + (showDurationColumn ? DURATION_COL_W : 0) + (_ganttVariationVisible() ? DELTA_COL_W : 0);
       // Update CSS grid column width (label col + optional date cols, then timeline)
       var ganttGrid = document.getElementById('gantt-grid');
       if (ganttGrid) ganttGrid.style.gridTemplateColumns = sideWidth + 'px max-content';
@@ -6014,7 +6022,7 @@
       svg.appendChild(upd);
 
       // Date / duration column headers — only when enabled
-      if (showDateColumns || showDurationColumn || _baselineActive()) {
+      if (showDateColumns || showDurationColumn || _ganttVariationVisible()) {
         var lw = geom.leftLabelWidth;
         var colW = DATE_COL_W / 2; // 80px each date col
 
@@ -6096,7 +6104,7 @@
           svg.appendChild(durHdr);
         }
 
-        if (_baselineActive()) {
+        if (_ganttVariationVisible()) {
           var deltaX = w - DELTA_COL_W; // always the last side column
           var deltaBg = document.createElementNS(svgNS, 'rect');
           deltaBg.setAttribute('x', deltaX); deltaBg.setAttribute('y', 0);
@@ -6309,7 +6317,7 @@
 
       // Precompute min-start / max-end per discipline for group header rows
       var discDateRange = {};
-      if (showDateColumns || showDurationColumn || _baselineActive()) {
+      if (showDateColumns || showDurationColumn || _ganttVariationVisible()) {
         tasks.forEach(function(t) {
           var disc = (t.group || '').toUpperCase();
           if (!discDateRange[disc]) {
@@ -6408,7 +6416,7 @@
         svg.appendChild(sep);
 
         // Date columns (START / END) and/or DURATION — rendered after label area
-        if (showDateColumns || showDurationColumn || _baselineActive()) {
+        if (showDateColumns || showDurationColumn || _ganttVariationVisible()) {
           var colW   = DATE_COL_W / 2;
           var midY   = yTop + rowH / 2 + 4;
           var dateFill = isGH ? groupHeaderTextColor : (darkMode ? '#94a3b8' : '#475569');
@@ -6510,7 +6518,7 @@
           }
 
           // Delta column (vs. baseline)
-          if (_baselineActive() && dStart) {
+          if (_ganttVariationVisible() && dStart) {
             var deltaX = w - DELTA_COL_W;
             var deltaDivLine = document.createElementNS(svgNS, 'line');
             deltaDivLine.setAttribute('x1', deltaX); deltaDivLine.setAttribute('y1', yTop);
@@ -9026,6 +9034,13 @@
         renderGantt();
       });
 
+      // Show/hide variation column
+      document.getElementById('opt-variation-col').addEventListener('change', function() {
+        showVariationColumn = this.checked;
+        markDirty();
+        renderGantt();
+      });
+
       // Today line toggle + color
       var optTodayEl = document.getElementById('opt-today');
       if (optTodayEl) optTodayEl.addEventListener('change', function() {
@@ -9642,6 +9657,7 @@
         showGroupBars:         showGroupBars ? 'true' : 'false',
         showDateColumns:       showDateColumns ? 'true' : 'false',
         showDurationColumn:    showDurationColumn ? 'true' : 'false',
+        showVariationColumn:   showVariationColumn ? 'true' : 'false',
         currentScale:        currentScale,
         zoomLevel:           zoomLevel,
         chartStart:          chartStartInput ? chartStartInput.value : '',
@@ -9905,6 +9921,10 @@
         showDurationColumn = (s.showDurationColumn === 'true');
         var durEl = document.getElementById('opt-dur-col');
         if (durEl) durEl.checked = showDurationColumn;
+      }
+      if (s.showVariationColumn !== undefined) {
+        showVariationColumn = String(s.showVariationColumn).toLowerCase() !== 'false'; // blank = on
+        document.getElementById('opt-variation-col').checked = showVariationColumn;
       }
 
       // Sync scale

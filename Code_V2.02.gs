@@ -57,8 +57,9 @@
 //  VERSION HISTORY
 //  ───────────────
 //  V2.02  2026-12-24
-//    • New `variationScale` setting (days/weeks) for the VARIATION column in
-//      TIMELINE-V2.02.html. Redeploy required for the choice to persist;
+//    • New `variationScale` (days/weeks) and `showVariationColumn` settings
+//      for the VARIATION column in TIMELINE-V2.02.html. Redeploy required
+//      for either to persist;
 //      otherwise identical to Code_V2.01.gs.
 //
 //  V2.01  2026-12-21
@@ -1525,7 +1526,7 @@ var SETTINGS_KEYS = [
   'showDependencies', 'snapValue', 'toolbarCollapsed',
   'ganttRollupMarkersVisible',
   'matchHdrToGroupColor', 'showRollupTicks', 'showGroupBars',
-  'showDateColumns', 'showDurationColumn',
+  'showDateColumns', 'showDurationColumn', 'showVariationColumn',
   'flatTextWrap', 'flatBarHeight',
   'flatLabelOverflow', 'flatLabelsOutside', 'flatShowFlags', 'flatFlagOffset', 'flatShowNotes', 'useStatusColors',
   'todayLineColor', 'depsArrowColor', 'metaDetailsCollapsed', 'statusColors', 'kanbanBoards',
@@ -1577,6 +1578,7 @@ var SETTINGS_DESCRIPTIONS = {
   showRollupTicks:      'Show vertical tick lines at rollup bar start/end (true/false)',
   showGroupBars:        'Show rollup bars on group header rows (true/false)',
   showDateColumns:      'Show START / END date columns beside the label column in the Gantt view (true/false)',
+  showVariationColumn:  'Show VARIATION column in the Gantt view while a baseline is active (true/false, empty = true)',
   showDurationColumn:   'Show DURATION column (days) beside END / label column in the Gantt view (true/false)',
   flatTextWrap:         'Wrap bar label text at word boundaries in flat mode (true/false)',
   flatBarHeight:        'Bar height in pixels in flat mode (12–72, default 24)',
