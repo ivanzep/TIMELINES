@@ -22,6 +22,11 @@
       reset. Affects the ghost bars on screen and in print; a group's ghost
       hides once all of its lines are hidden. VARIATION is not affected.
       Saved per task (HIDEBASELINE in GANTT TASK PARAMS; needs redeploy).
+    • Export PDF (Gantt, Task List, Kanban) now writes a vector PDF: sharp at
+      any zoom, with selectable/searchable text, at the real paper size (it
+      used to be a JPEG screenshot on an oversized page). Drawn with jsPDF by
+      _drawPageVector(); html2canvas is no longer used. Only the logo and
+      characters outside Western fonts (e.g. emoji) are images.
     • Shift+clicking group checkboxes in Task Properties now selects (or
       clears) all the groups in between, like task rows already did.
     • VARIATION is blank on lines whose baseline is hidden (table, Gantt and
@@ -12745,32 +12750,319 @@
       return new Promise(function(resolve, reject) {
         if (document.querySelector('script[src="' + src + '"]')) { resolve(); return; }
         var s = document.createElement('script');
-        s.src = src; s.onload = resolve; s.onerror = reject;
+        s.src = src; s.onload = resolve;
+        s.onerror = function() { s.remove(); reject(new Error('Could not load ' + src)); }; // removed so a retry really retries
         document.head.appendChild(s);
       });
     }
 
-    async function _exportPagesToPDF(pageSelector, pgW, pgH, filename) {
-      await _loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
-      await _loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+    // Draws one preview page (HTML, SVG or a mix) into the current PDF page as real
+    // shapes and text — no screenshot. Positions come from the live layout, so the
+    // PDF matches the preview. k = PDF points per CSS px.
+    // Covers what the print previews use: backgrounds, borders, radius, overflow +
+    // ellipsis, images; SVG rect/line/polygon/path (M L H V Z)/text/image/circle with
+    // rectangular clip-paths. No gradients, shadows, transforms or ::before/::after.
+    async function _drawPageVector(pdf, page, k) {
+      var origin = page.getBoundingClientRect();
+      var ctx = document.createElement('canvas').getContext('2d');
+      var helv = document.createElement('canvas').getContext('2d');
+      helv.fontKerning = 'none';
+      function X(v) { return (v - origin.left) * k; }
+      function Y(v) { return (v - origin.top) * k; }
 
+      function color(str) { // computed colors are always rgb()/rgba(); null = nothing to paint
+        var m = /^rgba?\(([^)]+)\)/.exec(str || '');
+        if (!m) return null;
+        var p = m[1].split(/[\s,\/]+/).map(Number);
+        var a = p.length > 3 ? p[3] : 1;
+        return a > 0 ? { r: p[0], g: p[1], b: p[2], a: a } : null;
+      }
+      function withAlpha(a, draw) {
+        if (a >= 1) { draw(); return; }
+        pdf.saveGraphicsState();
+        pdf.setGState(new window.jspdf.GState({ opacity: a, 'stroke-opacity': a }));
+        draw();
+        pdf.restoreGraphicsState();
+      }
+      // x/y/w/h in viewport px
+      function clipped(x, y, w, h, r, draw) {
+        pdf.saveGraphicsState();
+        if (r) pdf.roundedRect(X(x), Y(y), w * k, h * k, r * k, r * k, null);
+        else   pdf.rect(X(x), Y(y), w * k, h * k, null);
+        pdf.clip(); pdf.discardPath();
+        draw();
+        pdf.restoreGraphicsState();
+      }
+      function fillBox(x, y, w, h, r, c, alpha) {
+        if (!c || w <= 0 || h <= 0) return;
+        withAlpha(c.a * alpha, function() {
+          pdf.setFillColor(c.r, c.g, c.b);
+          r = Math.min(r || 0, w / 2, h / 2);
+          if (r) pdf.roundedRect(X(x), Y(y), w * k, h * k, r * k, r * k, 'F');
+          else   pdf.rect(X(x), Y(y), w * k, h * k, 'F');
+        });
+      }
+
+      // The PDF's built-in Helvetica only has Western (cp1252) characters.
+      var ENCODABLE = /[\x20-\x7e\xa0-\xff\u20ac\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u017d\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u017e\u0178]/;
+      // One line of text. xs[i]..xs[i+1] = left/right edge of character i (viewport px).
+      // Each run is stretched to its on-screen width, so columns and labels line up
+      // even though the screen font differs from Helvetica.
+      function drawText(text, xs, baseline, cs, c, alpha) {
+        if (!c) return;
+        var size = parseFloat(cs.fontSize), bold = (parseInt(cs.fontWeight, 10) || 400) >= 600;
+        var style = (bold ? 'bold' : '') + (cs.fontStyle === 'italic' ? 'italic' : '') || 'normal';
+        var spacing = parseFloat(cs.letterSpacing) || 0;
+        for (var i = 0; i < text.length;) {
+          var ok = ENCODABLE.test(text[i]), j = i + 1;
+          while (j < text.length && ENCODABLE.test(text[j]) === ok) j++;
+          var run = text.slice(i, j), x0 = xs[i], w = xs[j] - xs[i];
+          i = j;
+          if (w <= 0 || !run.trim()) continue;
+          withAlpha(c.a * alpha, function() {
+            if (ok) {
+              pdf.setFont('helvetica', style);
+              pdf.setFontSize(size * k);
+              pdf.setTextColor(c.r, c.g, c.b);
+              // Measured with Arial (same widths as Helvetica), unkerned like the PDF's text;
+              // jsPDF's own getStringUnitWidth() subtracts kerning it doesn't draw.
+              helv.font = (bold ? 'bold ' : '') + '100px Arial, Helvetica, sans-serif';
+              var natural = helv.measureText(run).width * size / 100 + spacing * run.length;
+              var sx = Math.max(0.85, Math.min(1.15, w / natural)); // no visibly squashed glyphs; centre any leftover
+              pdf.text(run, X(x0 + (w - natural * sx) / 2), Y(baseline), { charSpace: spacing * k, horizontalScale: sx });
+            } else {
+              // Emoji / other scripts: only these characters go in as a small sharp image
+              var q = 8, cv = document.createElement('canvas'), pad = size * 0.2;
+              cv.width = Math.ceil((w + 2 * pad) * q); cv.height = Math.ceil(size * 1.6 * q);
+              var g = cv.getContext('2d');
+              g.scale(q, q);
+              g.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + size + 'px ' + cs.fontFamily;
+              g.fillStyle = 'rgb(' + c.r + ',' + c.g + ',' + c.b + ')';
+              g.fillText(run, pad, size * 1.2);
+              pdf.addImage(cv.toDataURL('image/png'), 'PNG', X(x0 - pad), Y(baseline - size * 1.2), cv.width / q * k, cv.height / q * k);
+            }
+          });
+        }
+      }
+
+      // Draws src inside the box, aspect kept; ax = 0 left, 0.5 center, 1 right
+      async function drawImage(src, x, y, w, h, ax) {
+        var img = new Image();
+        img.src = src;
+        try { await img.decode(); } catch (e) { return; }
+        var nw = img.naturalWidth || w, nh = img.naturalHeight || h;
+        var fit = Math.min(w / nw, h / nh), dw = nw * fit, dh = nh * fit;
+        var cv = document.createElement('canvas');
+        var up = /^data:image\/svg/.test(src) ? 6 * fit : Math.min(1, 2000 / Math.max(nw, nh)); // SVG logos: render well above print size
+        cv.width = Math.max(1, Math.round(nw * up)); cv.height = Math.max(1, Math.round(nh * up));
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        pdf.addImage(cv.toDataURL('image/png'), 'PNG', X(x + (w - dw) * ax), Y(y + (h - dh) / 2), dw * k, dh * k);
+      }
+
+      // ── SVG ──
+      async function drawSvg(svg) {
+        var o = svg.getBoundingClientRect();
+        var num = function(el, a) { return parseFloat(el.getAttribute(a)) || 0; };
+        for (var el of svg.querySelectorAll('rect,line,polygon,path,text,image,circle')) {
+          if (el.closest('defs')) continue;
+          var cs = getComputedStyle(el);
+          if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+          var tag = el.tagName;
+          if (tag === 'image') {
+            await drawImage(el.getAttribute('href'), o.left + num(el, 'x'), o.top + num(el, 'y'), num(el, 'width'), num(el, 'height'), 1);
+            continue;
+          }
+          var draw = (function(el, cs, tag) { return function() { drawShape(el, cs, tag, o, num); }; })(el, cs, tag);
+          var m = /url\(["']?#([^"')]+)/.exec(el.getAttribute('clip-path') || '');
+          var cr = m && svg.querySelector('[id="' + m[1] + '"] rect');
+          if (cr) {
+            var b = el.getBBox(), cx = num(cr, 'x'), cy = num(cr, 'y'), cw = num(cr, 'width'), ch = num(cr, 'height');
+            if (b.x + b.width < cx || b.x > cx + cw || b.y + b.height < cy || b.y > cy + ch) continue;
+            // Only clip what actually sticks out — keeps the PDF small and easy to edit
+            if (b.x < cx || b.y < cy || b.x + b.width > cx + cw || b.y + b.height > cy + ch) {
+              clipped(o.left + cx, o.top + cy, cw, ch, 0, draw);
+              continue;
+            }
+          }
+          draw();
+        }
+      }
+      function drawShape(el, cs, tag, o, num) {
+        var alpha = parseFloat(cs.opacity), fill = color(cs.fill), stroke = color(cs.stroke);
+        if (tag === 'text') {
+          var t = el.textContent, n = el.getNumberOfChars(), xs = [];
+          if (!n) return;
+          for (var i = 0; i < t.length; i++) xs.push(o.left + (i < n ? el.getStartPositionOfChar(i).x : el.getEndPositionOfChar(n - 1).x));
+          xs.push(o.left + el.getEndPositionOfChar(n - 1).x);
+          drawText(t, xs, o.top + num(el, 'y'), cs, fill, alpha * parseFloat(cs.fillOpacity));
+          return;
+        }
+        var segs = [], x, y;
+        if (tag === 'rect' && fill && !stroke) {
+          fillBox(o.left + num(el, 'x'), o.top + num(el, 'y'), num(el, 'width'), num(el, 'height'), num(el, 'rx'), fill, alpha * parseFloat(cs.fillOpacity));
+          return;
+        }
+        function path() {
+          if (tag === 'rect') {
+            var r = Math.min(num(el, 'rx'), num(el, 'width') / 2, num(el, 'height') / 2) * k;
+            pdf.roundedRect(X(o.left + num(el, 'x')), Y(o.top + num(el, 'y')), num(el, 'width') * k, num(el, 'height') * k, r, r, null);
+          } else if (tag === 'circle') {
+            pdf.circle(X(o.left + num(el, 'cx')), Y(o.top + num(el, 'cy')), num(el, 'r') * k, null);
+          } else {
+            segs.forEach(function(s) {
+              if (s[0] === 'Z') pdf.close();
+              else pdf[s[0] === 'M' ? 'moveTo' : 'lineTo'](X(o.left + s[1]), Y(o.top + s[2]));
+            });
+          }
+        }
+        if (tag === 'line') {
+          segs = [['M', num(el, 'x1'), num(el, 'y1')], ['L', num(el, 'x2'), num(el, 'y2')]];
+        } else if (tag === 'polygon') {
+          var p = el.getAttribute('points').trim().split(/[\s,]+/).map(Number);
+          for (var pi = 0; pi + 1 < p.length; pi += 2) segs.push([pi ? 'L' : 'M', p[pi], p[pi + 1]]);
+          segs.push(['Z']);
+        } else if (tag === 'path') {
+          (el.getAttribute('d').match(/[MLHVZ][^MLHVZ]*/g) || []).forEach(function(cmd) {
+            var v = cmd.slice(1).trim().split(/[\s,]+/).map(Number), op = cmd[0];
+            if (op === 'Z') { segs.push(['Z']); return; }
+            if (op === 'H') x = v[0]; else if (op === 'V') y = v[0]; else { x = v[0]; y = v[1]; }
+            segs.push([op === 'M' ? 'M' : 'L', x, y]);
+          });
+        }
+        if (fill && tag !== 'line') withAlpha(fill.a * alpha * parseFloat(cs.fillOpacity), function() {
+          pdf.setFillColor(fill.r, fill.g, fill.b); path(); pdf.fill();
+        });
+        if (stroke) withAlpha(stroke.a * alpha * parseFloat(cs.strokeOpacity), function() {
+          pdf.setDrawColor(stroke.r, stroke.g, stroke.b);
+          pdf.setLineWidth(parseFloat(cs.strokeWidth) * k);
+          pdf.setLineCap(cs.strokeLinecap === 'round' ? 1 : 0);
+          pdf.setLineJoin(cs.strokeLinejoin === 'round' ? 1 : 0);
+          var dash = cs.strokeDasharray === 'none' ? [] : cs.strokeDasharray.split(/[\s,]+/).map(function(d) { return parseFloat(d) * k; });
+          pdf.setLineDashPattern(dash, 0);
+          path(); pdf.stroke();
+          pdf.setLineDashPattern([], 0);
+        });
+      }
+
+      // ── HTML ──
+      function drawTextNode(node, alpha) {
+        var el = node.parentElement, cs = getComputedStyle(el), t = node.nodeValue;
+        if (!t.trim()) return;
+        ctx.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+        var fm = ctx.measureText('x'), asc = fm.fontBoundingBoxAscent, desc = fm.fontBoundingBoxDescent;
+        var limit = Infinity, dotW = 0;
+        if (cs.textOverflow === 'ellipsis' && cs.overflowX !== 'visible' && el.scrollWidth > el.clientWidth) {
+          limit = el.getBoundingClientRect().right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth);
+          dotW = ctx.measureText('…').width;
+        }
+        var range = document.createRange(), line = null, c = color(cs.color);
+        function flush() {
+          if (!line) return;
+          if (line.xs[line.xs.length - 1] > limit + 0.5) { // cut like the browser's own ellipsis
+            while (line.text.length && line.xs[line.text.length] > limit - dotW) { line.text = line.text.slice(0, -1); line.xs.pop(); }
+            line.text += '…'; line.xs.push(line.xs[line.xs.length - 1] + dotW);
+          }
+          drawText(line.text, line.xs, line.base, cs, c, alpha);
+          line = null;
+        }
+        for (var i = 0; i < t.length; i++) {
+          range.setStart(node, i); range.setEnd(node, i + 1);
+          var r = range.getClientRects()[0], ch = /\s/.test(t[i]) ? ' ' : t[i];
+          var lowSurrogate = /[\udc00-\udfff]/.test(ch);
+          if (!lowSurrogate && (!r || !r.width)) continue; // collapsed whitespace
+          if (lowSurrogate && line) { line.text += ch; line.xs.push(line.xs[line.xs.length - 1]); continue; }
+          if (line && Math.abs(line.top - r.top) > 1) flush();
+          if (!line) line = { text: '', xs: [r.left], top: r.top, base: r.top + (r.height - asc - desc) / 2 + asc };
+          if (cs.textTransform === 'uppercase' && ch.toUpperCase().length === 1) ch = ch.toUpperCase();
+          line.text += ch; line.xs.push(r.right);
+        }
+        flush();
+      }
+
+      // Collapsed table borders are shared by neighbours: they're centred on the cell
+      // edge, and painted after every cell background so nothing covers half of one.
+      function drawBorders(b, cs, r, alpha, collapsed) {
+        var sides = ['Top', 'Right', 'Bottom', 'Left'].map(function(s) {
+          var st = cs['border' + s + 'Style'];
+          return { w: st === 'none' || st === 'hidden' ? 0 : parseFloat(cs['border' + s + 'Width']), css: cs['border' + s + 'Color'] };
+        });
+        function strip(i) {
+          var w = sides[i].w, half = collapsed ? w / 2 : 0, c = color(sides[i].css);
+          if (!w || !c) return;
+          if (i === 0) fillBox(b.left, b.top - half, b.width, w, 0, c, alpha);
+          if (i === 1) fillBox(b.right - w + half, b.top, w, b.height, 0, c, alpha);
+          if (i === 2) fillBox(b.left, b.bottom - w + half, b.width, w, 0, c, alpha);
+          if (i === 3) fillBox(b.left - half, b.top, w, b.height, 0, c, alpha);
+        }
+        if (!r) { [0, 1, 2, 3].forEach(strip); return; }
+        // Rounded box: outline from the top border, then any side that differs over it
+        var top = sides[0], c = color(top.css);
+        if (top.w && c) withAlpha(c.a * alpha, function() {
+          pdf.setDrawColor(c.r, c.g, c.b); pdf.setLineWidth(top.w * k);
+          var rr = Math.max(0, r - top.w / 2) * k;
+          pdf.roundedRect(X(b.left + top.w / 2), Y(b.top + top.w / 2), (b.width - top.w) * k, (b.height - top.w) * k, rr, rr, 'S');
+        });
+        clipped(b.left, b.top, b.width, b.height, r, function() {
+          [1, 2, 3].forEach(function(i) { if (sides[i].w !== top.w || sides[i].css !== top.css) strip(i); });
+        });
+      }
+
+      async function drawElement(el, alpha, later) {
+        var cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden') return;
+        alpha *= parseFloat(cs.opacity);
+        if (alpha <= 0) return;
+        if (el.tagName === 'svg') { await drawSvg(el); return; }
+        var b = el.getBoundingClientRect();
+        if (el.tagName === 'IMG') { await drawImage(el.src, b.left, b.top, b.width, b.height, 0.5); return; }
+        if (el !== page) { // the page itself is just white paper
+          var r = /%$/.test(cs.borderTopLeftRadius) ? b.width * parseFloat(cs.borderTopLeftRadius) / 100 : parseFloat(cs.borderTopLeftRadius) || 0;
+          r = Math.min(r, b.width / 2, b.height / 2);
+          fillBox(b.left, b.top, b.width, b.height, r, color(cs.backgroundColor), alpha);
+          var isCell = el.tagName === 'TD' || el.tagName === 'TH';
+          if (isCell && cs.borderCollapse === 'collapse') later.push(function() { drawBorders(b, cs, 0, alpha, true); });
+          else if (!el.closest('table') || isCell) drawBorders(b, cs, r, alpha, false);
+        }
+        var mine = el.tagName === 'TABLE' ? [] : later;
+        var clip = el !== page && cs.overflowX !== 'visible' && cs.textOverflow !== 'ellipsis' &&
+                   (el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight);
+        if (clip) {
+          pdf.saveGraphicsState();
+          pdf.rect(X(b.left), Y(b.top), b.width * k, b.height * k, null);
+          pdf.clip(); pdf.discardPath();
+        }
+        for (var n of Array.from(el.childNodes)) {
+          if (n.nodeType === 3) drawTextNode(n, alpha);
+          else if (n.nodeType === 1) await drawElement(n, alpha, mine);
+        }
+        if (clip) pdf.restoreGraphicsState();
+        if (mine !== later) mine.forEach(function(f) { f(); });
+      }
+      await drawElement(page, 1, []);
+    }
+
+    async function _exportPagesToPDF(pageSelector, pgW, pgH, filename) {
       var pages = document.querySelectorAll(pageSelector);
       if (!pages.length) { alert('No pages to export. Open print preview first.'); return; }
-
-      var scale = Math.min(2, Math.floor(6000 / Math.max(pgW, pgH)));
-      scale = Math.max(1, scale);
-      var orient = pgW > pgH ? 'l' : 'p';
-      var { jsPDF } = window.jspdf;
-      var pdf = new jsPDF({ orientation: orient, unit: 'px', format: [pgW, pgH] });
-
-      for (var i = 0; i < pages.length; i++) {
-        if (i > 0) pdf.addPage([pgW, pgH], orient);
-        var canvas = await html2canvas(pages[i], {
-          scale: scale, useCORS: true, logging: false, backgroundColor: '#ffffff'
-        });
-        pdf.addImage(canvas.toDataURL('image/jpeg', 0.93), 'JPEG', 0, 0, pgW, pgH);
+      try {
+        await _loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+        // 96 CSS px = 72 pt, so the PDF comes out at the real paper size
+        var K = 0.75, orient = pgW > pgH ? 'l' : 'p', size = [pgW * K, pgH * K];
+        var pdf = new window.jspdf.jsPDF({ orientation: orient, unit: 'pt', format: size, compress: true });
+        for (var i = 0; i < pages.length; i++) {
+          // Content taller than its sheet: scale down evenly while that stays legible,
+          // otherwise (long Kanban board) make this page longer so it stays readable
+          var h = pages[i].offsetHeight, fit = Math.min(1, pgH / h), pageSize = size;
+          if (fit < 0.6) { fit = 1; pageSize = [pgW * K, h * K]; }
+          pdf.addPage(pageSize, pageSize[0] > pageSize[1] ? 'l' : 'p');
+          await _drawPageVector(pdf, pages[i], K * fit);
+        }
+        pdf.deletePage(1); // the blank one the constructor starts with
+        pdf.save(filename);
+      } catch (err) {
+        console.error('[GANTT] PDF export failed:', err);
+        alert('PDF export failed: ' + err.message + '\n\nExport needs an internet connection the first time. You can also use Print > Save as PDF.');
       }
-      pdf.save(filename);
     }
 
     async function exportGanttPDF() {

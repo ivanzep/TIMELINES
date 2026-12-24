@@ -273,7 +273,7 @@ authoritative, detailed per-release changelog (both files carry their own). High
   painted over when Date/Duration columns are shown. Active tab and task-table sort column/direction persist
   across loads. Group sort controls added to the Task Properties section (`taskListGroupSortMode`).
 - **V1.25** — Print mode restyled to match the main settings-card UI and made collapsible; editable zoom %
-  input with working per-page CSS zoom; Export PDF (lazy-loaded html2canvas + jsPDF from CDN) across all
+  input with working per-page CSS zoom; Export PDF (originally html2canvas screenshots; since V2.02 vector via `_drawPageVector()` + jsPDF from CDN) across all
   print modes; logo upload + size controls (topbar and print); today-line color picker; dark-mode axis-label
   fix; several settings that were collected but never persisted (`todayLineColor`, `metaDetailsCollapsed`,
   `statusColors`) wired into `SETTINGS_KEYS`.
