@@ -16,6 +16,12 @@
     • New "Variation" checkbox in the Gantt view settings (Chart section)
       shows/hides the column on the Gantt only; Task Properties keeps its
       own switch under Columns. Saved as `showVariationColumn`.
+    • Baseline can be limited to chosen lines: select tasks, then BASELINE
+      "Only these" / "Show" / "Hide" in the selection bar. The Baseline
+      popover shows how many lines are hidden, with "Show on All Lines" to
+      reset. Affects the ghost bars on screen and in print; a group's ghost
+      hides once all of its lines are hidden. VARIATION is not affected.
+      Saved per task (HIDEBASELINE in GANTT TASK PARAMS; needs redeploy).
 
   V2.02  2026-12-24
     • New DELTA column, right after DURATION, in Task Properties and in the
@@ -1883,6 +1889,10 @@
                     <div id="baseline-unmatched-label" style="font-size:0.7rem;color:#f59e0b;margin-top:2px;display:none;"></div>
                   </div>
                   <div class="kanban-filter-sec" style="display:flex;flex-direction:column;gap:6px;">
+                    <div id="baseline-hidden-lines" style="display:none;flex-direction:column;gap:6px;">
+                      <span id="baseline-hidden-label" style="font-size:0.7rem;color:var(--text-muted);"></span>
+                      <button type="button" class="secondary" id="baseline-show-all-btn" style="width:100%;" title="Show the baseline on every line again">◉ Show on All Lines</button>
+                    </div>
                     <button type="button" class="secondary" id="baseline-edit-btn" style="width:100%;" title="Switch to the linked version to edit its tasks directly">✎ Edit Baseline</button>
                     <button type="button" class="secondary" id="baseline-refresh-btn" style="width:100%;" title="Re-fetch the linked version's current tasks (e.g. after editing it directly)">↻ Refresh Comparison</button>
                   </div>
@@ -2215,6 +2225,13 @@
             <button id="batch-shift-fwd-btn" class="secondary" style="font-size:0.74rem;padding:3px 9px;">Later ▶</button>
           </span>
           <span style="color:var(--border-strong);margin:0 2px;">|</span>
+          <span id="batch-baseline" style="display:none;align-items:center;gap:4px;font-size:0.74rem;color:var(--text-muted);" title="Choose which lines show the baseline bar">
+            <b>BASELINE</b>
+            <button id="batch-bl-only-btn" class="secondary" style="font-size:0.74rem;padding:3px 9px;" title="Show the baseline on the selected lines and hide it on all others">Only these</button>
+            <button id="batch-bl-show-btn" class="secondary" style="font-size:0.74rem;padding:3px 9px;" title="Show the baseline on the selected lines">Show</button>
+            <button id="batch-bl-hide-btn" class="secondary" style="font-size:0.74rem;padding:3px 9px;" title="Hide the baseline on the selected lines">Hide</button>
+            <span style="color:var(--border-strong);margin:0 2px;">|</span>
+          </span>
           <button id="batch-copy-version-btn" class="secondary" style="font-size:0.74rem;padding:3px 9px;">Copy to Version…</button>
           <button id="batch-delete-btn" class="danger"     style="font-size:0.74rem;padding:3px 9px;">Delete</button>
           <button id="batch-clear-sel-btn" class="secondary" style="font-size:0.74rem;padding:3px 9px;">Clear</button>
@@ -2746,6 +2763,28 @@
       return days > 0 ? (onDark ? '#f87171' : '#dc2626') : (onDark ? '#4ade80' : '#16a34a');
     }
 
+    // Baseline entry to DRAW for a task — null when its ghost is hidden for that line.
+    function _baselineGhostFor(task) { return task.hideBaseline ? null : _baselineFor(task); }
+
+    // Group rollup ghost range — null once every baselined line in the group is hidden.
+    function _baselineGroupGhost(discipline) {
+      var matched = tasks.filter(function(t) { return (t.group || '') === discipline && _baselineFor(t); });
+      if (matched.length && matched.every(function(t) { return t.hideBaseline; })) return null;
+      return _baselineGroupRange[discipline] || null;
+    }
+
+    // mode: 'only' (selected shown, all others hidden) | 'show' | 'hide' (selected only) | 'all' (reset)
+    function setBaselineLines(mode) {
+      tasks.forEach(function(t) {
+        if (mode === 'all') t.hideBaseline = false;
+        else if (mode === 'only') t.hideBaseline = !selectedTaskIds[t.id];
+        else if (selectedTaskIds[t.id]) t.hideBaseline = mode === 'hide';
+      });
+      markDirty();
+      renderGantt();
+      _refreshBaselinePopover();
+    }
+
     // Re-fetches the linked baseline Version's tasks (read-only, via the same
     // doGet endpoint Version-switching already uses) and rebuilds the lookup
     // maps + per-discipline range used for group-bar ghosts. Call after
@@ -2877,6 +2916,10 @@
       }
       if (editBtn)    editBtn.style.display    = hasBaseline ? '' : 'none';
       if (refreshBtn) refreshBtn.style.display = hasBaseline ? '' : 'none';
+      var hiddenLines = tasks.filter(function(t) { return t.hideBaseline && _baselineFor(t); }).length;
+      document.getElementById('baseline-hidden-lines').style.display = hiddenLines ? 'flex' : 'none';
+      document.getElementById('baseline-hidden-label').textContent =
+        'Hidden on ' + hiddenLines + ' line' + (hiddenLines === 1 ? '' : 's');
     }
 
     // Links (or unlinks, when newTaskSheetName is '') this version's baseline
@@ -2931,6 +2974,7 @@
         showBaseline = cb.checked;
         markDirty();
         applyTaskTableColWidths(); // VARIATION column follows this toggle
+        updateBatchBar();
         renderGantt();
       });
 
@@ -2957,6 +3001,10 @@
         panel.classList.remove('open');
         switchToVersion(_baselineActualTaskSheetName(baselineVersionTaskSheetName));
       });
+      document.getElementById('baseline-show-all-btn').addEventListener('click', function() { setBaselineLines('all'); });
+      document.getElementById('batch-bl-only-btn').addEventListener('click', function() { setBaselineLines('only'); });
+      document.getElementById('batch-bl-show-btn').addEventListener('click', function() { setBaselineLines('show'); });
+      document.getElementById('batch-bl-hide-btn').addEventListener('click', function() { setBaselineLines('hide'); });
       var refreshBtn = document.getElementById('baseline-refresh-btn');
       if (refreshBtn) refreshBtn.addEventListener('click', function() {
         if (_baselineFetchInFlight) return;
@@ -4594,6 +4642,7 @@
       if (!bar) return;
       if (ids.length > 0) { bar.classList.add('visible'); if (cnt) cnt.textContent = ids.length + ' selected'; }
       else { bar.classList.remove('visible'); }
+      document.getElementById('batch-baseline').style.display = _baselineActive() ? 'flex' : 'none';
       var selAll = document.getElementById('select-all-cb');
       if (selAll) selAll.checked = tasks.length > 0 && ids.length === tasks.length;
     }
@@ -5873,7 +5922,7 @@
         for (var _bti = 0; _bti < tasks.length; _bti++) {
           var _bt = tasks[_bti];
           _baselineTaskById[_bt.id] = _bt;
-          if (_baselineFor(_bt)) _baselineDiscHasEntry[_bt.group || ''] = true;
+          if (_baselineGhostFor(_bt)) _baselineDiscHasEntry[_bt.group || ''] = true;
         }
       }
 
@@ -5896,9 +5945,9 @@
             _rHasBaseline = !!_baselineDiscHasEntry[_rDisc];
           } else if (displayedRows[_ri].type === 'task') {
             var _rTask = _baselineTaskById[displayedRows[_ri].taskId];
-            _rHasBaseline = !!(_rTask && _baselineFor(_rTask));
+            _rHasBaseline = !!(_rTask && _baselineGhostFor(_rTask));
           } else if (displayedRows[_ri].type === 'gh') {
-            _rHasBaseline = !!_baselineGroupRange[_rDisc];
+            _rHasBaseline = !!_baselineGroupGhost(_rDisc);
           }
         }
         var _rBaselineAddH = _rHasBaseline ? BASELINE_BAND_H : 0;
@@ -7669,7 +7718,7 @@
       if (!showBaseline) return;
       for (var bi = 0; bi < tasks.length; bi++) {
         var bTask = tasks[bi];
-        var bMatch = _baselineFor(bTask);
+        var bMatch = _baselineGhostFor(bTask);
         if (!bMatch) continue;
         if (bTask.type === 'bar') renderBaselineBar(svg, bTask, bMatch);
         else if (bTask.type === 'milestone') renderBaselineMilestone(svg, bTask, bMatch);
@@ -7679,7 +7728,7 @@
         for (var gr = 0; gr < geom.displayedRows.length; gr++) {
           var row = geom.displayedRows[gr];
           if (row.type !== 'gh') continue;
-          var range = _baselineGroupRange[row.discipline];
+          var range = _baselineGroupGhost(row.discipline);
           if (range) renderBaselineGroupBar(svg, gr, range);
         }
       }
@@ -10138,6 +10187,7 @@
               dashed:        t.dashed         === 'true' || t.dashed         === true,
               dashedOutline: t.dashedOutline  === 'true' || t.dashedOutline  === true,
               symbol:        t.symbol  || '',
+              hideBaseline:  String(t.hideBaseline) === 'true',
               _rawDeps:      t.dependencies || '',  // tilde-separated "GROUP|NAME" keys — resolved below
               dependencies:  []
             });
@@ -10614,7 +10664,7 @@
             note: t.note || '', notes: t.notes || '',
             dashed: t.dashed === 'true' || t.dashed === true,
             dashedOutline: t.dashedOutline === 'true' || t.dashedOutline === true,
-            symbol: t.symbol || '', _rawDeps: t.dependencies || '', dependencies: []
+            symbol: t.symbol || '', hideBaseline: String(t.hideBaseline) === 'true', _rawDeps: t.dependencies || '', dependencies: []
           };
         });
         // Resolve the target's own existing GROUP|NAME dependency strings the same
@@ -10686,7 +10736,7 @@
               type: t.type, start: formatDate(t.start), end: formatDate(t.end),
               color: t.color, colorOverride: t.colorOverride, note: t.note, notes: t.notes,
               dashed: t.dashed ? 'true' : 'false', dashedOutline: t.dashedOutline ? 'true' : 'false',
-              symbol: t.symbol,
+              symbol: t.symbol, hideBaseline: t.hideBaseline ? 'true' : 'false',
               dependencies: (t.dependencies || []).map(function(dep) {
                 var depTask = mergedTasks.find(function(dt) { return dt.id === dep.id; });
                 if (!depTask) return null;
@@ -10749,6 +10799,7 @@
             dashed:        t.dashed         ? 'true' : 'false',
             dashedOutline: t.dashedOutline  ? 'true' : 'false',
             symbol:        t.symbol  || '',
+            hideBaseline:  t.hideBaseline ? 'true' : 'false',
             // Store deps as "GROUP|NAME:S" or "GROUP|NAME:E" tilde-separated strings.
             // Using stable keys (not runtime IDs) so they survive reloads.
             // :S = connect to target's Start, :E = connect to target's End.
@@ -12039,7 +12090,7 @@
           var brow = opts.rowSlice[bri];
           var bry  = bodyY + bri * rowH;
           if (brow.type === 'gh') {
-            var bRange = _baselineGroupRange[brow.disc];
+            var bRange = _baselineGroupGhost(brow.disc);
             if (bRange && bRange.start && bRange.end && !(bRange.end <= opts.sliceMin || bRange.start >= opts.sliceMax)) {
               var gbx1 = _pDateToX(bRange.start, opts.sliceMin, opts.sliceMax, tw);
               var gbx2 = _pDateToX(bRange.end,   opts.sliceMin, opts.sliceMax, tw);
@@ -12052,7 +12103,7 @@
           var bTasksHere = brow.type === 'task' ? [brow.task] : (brow.type === 'disc' ? (brow.tasks || []) : []);
           for (var bti2 = 0; bti2 < bTasksHere.length; bti2++) {
             var bt2 = bTasksHere[bti2];
-            var bMatch = _baselineFor(bt2);
+            var bMatch = _baselineGhostFor(bt2);
             if (!bMatch || !bMatch.start) continue;
             var bEnd = bMatch.end || bMatch.start;
             if (bEnd <= opts.sliceMin || bMatch.start >= opts.sliceMax) continue;
@@ -12294,7 +12345,8 @@
       var prDurColW  = prShowDurCol   ? _prDurColEachW      : 0;
       var prShowBaselineEl = document.getElementById('pr-show-baseline');
       var _prHasBaseline = tasks.some(function(t) { return !!_baselineFor(t); });
-      var _prShowBaseline = !!(prShowBaselineEl && prShowBaselineEl.checked) && _prHasBaseline;
+      var _prShowBaseline = !!(prShowBaselineEl && prShowBaselineEl.checked) &&
+        tasks.some(function(t) { return !!_baselineGhostFor(t); });
       var _prShowVariation = document.getElementById('pr-variation-col').checked && _prHasBaseline;
       var prDeltaColW = _prShowVariation ? Math.max(60, Math.round(9 * fontSize * 0.62) + 14) : 0; // header "VARIATION" = 9 chars
       var timelineW = Math.max(60, usableW - labelW - prDateColW - prDurColW - prDeltaColW);
