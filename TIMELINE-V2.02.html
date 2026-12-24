@@ -22,6 +22,8 @@
       reset. Affects the ghost bars on screen and in print; a group's ghost
       hides once all of its lines are hidden. VARIATION is not affected.
       Saved per task (HIDEBASELINE in GANTT TASK PARAMS; needs redeploy).
+    • Shift+clicking group checkboxes in Task Properties now selects (or
+      clears) all the groups in between, like task rows already did.
     • VARIATION is blank on lines whose baseline is hidden (table, Gantt and
       both prints), and on a group once all its baselined lines are hidden.
     • Print Preview group bars now match the Gantt: same tint and end ticks,
@@ -2688,6 +2690,7 @@
     var taskListGroupTextColor     = '#1e293b'; // text color for group header row labels
 
     var searchFilter    = '';
+    var _lastCheckedGroup = null; // anchor for shift+click range-select on group rows
     var selectedTaskIds = {}; // taskId → true — the one multi-selection, shared by the Task Properties checkboxes and the Gantt bars
     var _lastCheckedTaskId = null; // anchor for shift+click range-select in task list
     var _isDirty = false; // true when there are unsaved changes
@@ -5030,11 +5033,19 @@
           groupCb.checked = !!selectedGroups[discipline];
           groupCb.title = 'Select group for batch color edit';
           groupCb.style.cssText = 'width:14px;height:14px;cursor:pointer;flex-shrink:0;vertical-align:middle;display:block;margin:0 auto;';
-          groupCb.addEventListener('click', function(e) { e.stopPropagation(); });
-          groupCb.addEventListener('change', function(e) {
+          groupCb.addEventListener('click', function(e) {
             e.stopPropagation();
-            if (groupCb.checked) selectedGroups[discipline] = true;
-            else delete selectedGroups[discipline];
+            // Shift+click: apply this box's new state to every group from the last-clicked one to here
+            var heads = Array.from(taskTableBody.querySelectorAll('tr.disc-group-header'));
+            var discs = heads.map(function(h) { return h.dataset.discipline; });
+            var here = discs.indexOf(discipline);
+            var anchor = e.shiftKey ? discs.indexOf(_lastCheckedGroup) : -1;
+            if (anchor === -1) { anchor = here; _lastCheckedGroup = discipline; }
+            for (var hi = Math.min(anchor, here); hi <= Math.max(anchor, here); hi++) {
+              if (groupCb.checked) selectedGroups[discs[hi]] = true;
+              else delete selectedGroups[discs[hi]];
+              heads[hi].querySelector('input[type="checkbox"]').checked = groupCb.checked;
+            }
             _updateBatchBar();
           });
 
@@ -5211,7 +5222,8 @@
         cb.addEventListener('click', function(e) {
           e.stopPropagation(); // prevent row click handler from firing
           var tid = String(t.id);
-          if (e.shiftKey && _lastCheckedTaskId && _lastCheckedTaskId !== tid) {
+          if (e.shiftKey && _lastCheckedTaskId !== tid &&
+              taskTableBody.querySelector('tr[data-task-id="' + _lastCheckedTaskId + '"]')) { // anchor may be collapsed away
             // Range-select: find all visible task rows, select the span between anchor and current
             var allRows = Array.from(taskTableBody.querySelectorAll('tr[data-task-id]'));
             var ids = allRows.map(function(r) { return r.dataset.taskId; }); // strings
@@ -8962,7 +8974,7 @@
       });
       // Batch group color — Clear selection
       document.getElementById('batch-color-clear-btn').addEventListener('click', function() {
-        selectedGroups = {};
+        selectedGroups = {}; _lastCheckedGroup = null;
         _updateBatchBar();
         refreshTaskTable(); // uncheck all checkboxes
       });
