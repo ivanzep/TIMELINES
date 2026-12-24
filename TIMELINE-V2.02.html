@@ -22,6 +22,8 @@
       reset. Affects the ghost bars on screen and in print; a group's ghost
       hides once all of its lines are hidden. VARIATION is not affected.
       Saved per task (HIDEBASELINE in GANTT TASK PARAMS; needs redeploy).
+    • VARIATION is blank on lines whose baseline is hidden (table, Gantt and
+      both prints), and on a group once all its baselined lines are hidden.
     • Print Preview group bars now match the Gantt: same tint and end ticks,
       with the baseline below the bar instead of on top of it.
     • The chart now warns on Load/Save when the deployed Apps Script is older
@@ -2747,8 +2749,9 @@
     function _ganttVariationVisible() { return showVariationColumn && _baselineActive(); }
 
     // Days behind (+) or ahead (-) of baseline; null when the task has no baseline
-    // match. Compares END dates for bars, START dates for milestones/flags.
+    // match, undefined (= blank cell) when its baseline is hidden. Compares END dates for bars, START dates for milestones/flags.
     function _taskDelta(task) {
+      if (task.hideBaseline) return undefined;
       var bl = _baselineFor(task);
       if (!bl) return null;
       return task.type === 'bar' ? daysBetween(bl.end, task.end) : daysBetween(bl.start, task.start);
@@ -2756,12 +2759,14 @@
 
     // Same, for a whole group: its latest end vs. the baseline group's latest end.
     function _groupDelta(discipline, liveEnd) {
+      if (_groupBaselineHidden(discipline)) return undefined;
       var range = _baselineGroupRange[discipline];
       return range && liveEnd ? daysBetween(range.end, liveEnd) : null;
     }
 
-    // In the user's variationScale: 10 -> "+10d" or "+1.4w"; null -> "—"
+    // In the user's variationScale: 10 -> "+10d" or "+1.4w"; null -> "—"; undefined -> blank
     function fmtDelta(days) {
+      if (days === undefined) return '';
       if (days === null) return '—';
       var txt = variationScale === 'weeks' ? Math.round(days / 7 * 10) / 10 + 'w' : days + 'd';
       return (days > 0 ? '+' : '') + txt;
@@ -2776,11 +2781,17 @@
     // Baseline entry to DRAW for a task — null when its ghost is hidden for that line.
     function _baselineGhostFor(task) { return task.hideBaseline ? null : _baselineFor(task); }
 
-    // Group rollup ghost range — null once every baselined line in the group is hidden.
+    // True once every baselined line in the group is hidden (or every line, if none has a baseline).
+    function _groupBaselineHidden(discipline) {
+      var lines   = tasks.filter(function(t) { return (t.group || '') === discipline; });
+      var matched = lines.filter(_baselineFor);
+      if (matched.length) lines = matched;
+      return lines.length > 0 && lines.every(function(t) { return t.hideBaseline; });
+    }
+
+    // Group rollup ghost range — null while the group's baseline is hidden.
     function _baselineGroupGhost(discipline) {
-      var matched = tasks.filter(function(t) { return (t.group || '') === discipline && _baselineFor(t); });
-      if (matched.length && matched.every(function(t) { return t.hideBaseline; })) return null;
-      return _baselineGroupRange[discipline] || null;
+      return _groupBaselineHidden(discipline) ? null : (_baselineGroupRange[discipline] || null);
     }
 
     // mode: 'only' (selected shown, all others hidden) | 'show' | 'hide' (selected only) | 'all' (reset)
@@ -2792,6 +2803,7 @@
       });
       markDirty();
       renderGantt();
+      refreshTaskTable(); // VARIATION cells follow the hidden state
       _refreshBaselinePopover();
     }
 
@@ -5421,7 +5433,7 @@
       tdDelta.textContent   = fmtDelta(_delta);
       tdBlStart.textContent = _blMatch ? formatDate(_blMatch.start) : '—';
       tdBlEnd.textContent   = _blMatch ? formatDate(_blMatch.end)   : '—';
-      if (_blMatch) {
+      if (_delta != null) { // has a baseline and it isn't hidden
         tdDelta.style.color = _deltaColor(_delta, '', darkMode);
         tdDelta.style.fontWeight = '600';
         tdDelta.title = _delta === 0 ? 'On schedule'
