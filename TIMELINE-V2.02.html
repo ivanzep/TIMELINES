@@ -22,6 +22,8 @@
       reset. Affects the ghost bars on screen and in print; a group's ghost
       hides once all of its lines are hidden. VARIATION is not affected.
       Saved per task (HIDEBASELINE in GANTT TASK PARAMS; needs redeploy).
+    • Print Preview group bars now match the Gantt: same tint and end ticks,
+      with the baseline below the bar instead of on top of it.
     • The chart now warns on Load/Save when the deployed Apps Script is older
       than this file. An old script silently dropped newer settings while the
       chart still reported "Saved".
@@ -11734,9 +11736,10 @@
           var ghTxtColor = groupHeaderTextColor || '#1e293b';
           txt(_truncate(row.disc, rawLw - 12, fs + 1),
               {x:mL+8, y:ry+rowH/2+fs*0.38, 'font-size':Math.min(fs+1,10), 'font-weight':'700', fill:ghTxtColor});
-          var grMin = null, grMax = null;
+          var grMin = null, grMax = null, grFirstColor = null;
           for (var gi = 0; gi < tasks.length; gi++) {
             if (tasks[gi].group === row.disc) {
+              if (!grFirstColor) grFirstColor = tasks[gi].color;
               var ts = tasks[gi].start, te = tasks[gi].end;
               if (!grMin || ts < grMin) grMin = ts;
               if (!grMax || te > grMax) grMax = te;
@@ -11762,14 +11765,19 @@
             var gx1 = _pDateToX(grMin, opts.sliceMin, opts.sliceMax, tw);
             var gx2 = _pDateToX(grMax, opts.sliceMin, opts.sliceMax, tw);
             var gxC1 = Math.max(0, gx1), gxC2 = Math.min(tw, gx2);
-            var ghBarOpacity = (groupTint / 100).toFixed(3);
+            // Same look as the Gantt's rollup bar (renderBodySvg): sized without the
+            // baseline band so the ghost sits below it, inset inside taller end
+            // ticks, same tint. The inset scales down for print's shorter rows.
+            var ghEffH    = rowH - (opts.baselineBandH || 0);
+            var ghInset   = Math.min(7, ghEffH * 0.18);
+            var ghBarClr  = groupColors[row.disc] || grFirstColor || '#0284c7';
             if (gxC2 > gxC1) {
-              mk('rect', {x:mL+lw+gxC1, y:ry+3, width:gxC2-gxC1, height:rowH-6, rx:2,
-                          fill:ghColor, 'fill-opacity':ghBarOpacity, 'clip-path':'url(#'+clipId+')'});
+              mk('rect', {x:mL+lw+gxC1, y:ry+ghInset, width:gxC2-gxC1, height:ghEffH-2*ghInset, rx:3,
+                          fill:ghBarClr + groupTintHex(false), 'clip-path':'url(#'+clipId+')'});
               if (showRollupTicks) {
-                [gxC1, gxC2].forEach(function(cx) {
-                  line(mL+lw+cx, ry+3, mL+lw+cx, ry+rowH-3, ghColor, 2);
-                });
+                // Only at the group's real start/end, not where a page break cuts it
+                if (grMin >= opts.sliceMin) line(mL+lw+gxC1, ry+2, mL+lw+gxC1, ry+ghEffH-2, ghBarClr, 2);
+                if (grMax <= opts.sliceMax) line(mL+lw+gxC2, ry+2, mL+lw+gxC2, ry+ghEffH-2, ghBarClr, 2);
               }
             }
           }
@@ -12135,7 +12143,7 @@
               var gbx2 = _pDateToX(bRange.end,   opts.sliceMin, opts.sliceMax, tw);
               var gbBandH = Math.max(4, Math.min(7, (opts.baselineBandH || 0) + 2));
               var gbBandY = bry + rowH - gbBandH - 2;
-              rect(mL+lw+Math.min(gbx1,gbx2), gbBandY, Math.max(4, Math.abs(gbx2-gbx1)), gbBandH, _bColor, {opacity:'0.5', rx:2});
+              rect(mL+lw+Math.min(gbx1,gbx2), gbBandY, Math.max(4, Math.abs(gbx2-gbx1)), gbBandH, _bColor, {opacity:'0.55', rx:2});
             }
             continue;
           }
